@@ -1152,7 +1152,6 @@ export default function App() {
       // Pastikan Service Worker /sw.js terdaftar DAN benar-benar aktif sebelum meminta token FCM
       await navigator.serviceWorker.register('/sw.js', { scope: '/' });
       const swReg = await navigator.serviceWorker.ready;
-      await swReg.update().catch(() => {});
 
       const messaging = getMessaging(firebaseApp);
       let token = '';
@@ -1193,10 +1192,15 @@ export default function App() {
       }
     } catch (err) {
       console.error('Enable push error:', err);
-      const detail = err?.code || err?.message || 'Unknown error';
-      const msg = `Gagal mengaktifkan push (${detail}). Pastikan dibuka di Google Chrome biasa (bukan Incognito / browser WA).`;
+      const errName = err?.name || '';
+      const errMsg = err?.message || String(err?.code || 'Unknown error');
+      const isPushServiceErr =
+        err?.code === 20 || errName === 'AbortError' || /push service/i.test(errMsg);
+      const msg = isPushServiceErr
+        ? `Gagal terhubung ke layanan Push Google (${errName || 'AbortError'}: ${errMsg}). Pastikan pakai Google Chrome (bukan Brave/Mi Browser), matikan VPN/Private DNS/AdBlocker, lalu coba lagi.`
+        : `Gagal mengaktifkan push (${errName ? `${errName}: ` : ''}${errMsg}).`;
       setPushError(msg);
-      showToast(`Gagal mengaktifkan push: ${detail}`, 'error');
+      showToast(`Gagal mengaktifkan push: ${errMsg}`, 'error');
     } finally {
       setPushLoading(false);
     }
