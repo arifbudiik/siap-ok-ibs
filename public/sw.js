@@ -1,26 +1,18 @@
-// Service Worker Gabungan: PWA (Mode APK) + Firebase Cloud Messaging (Push Background)
-// Menggunakan strategi Network-First agar data Firebase selalu real-time.
+// Service Worker Gabungan: PWA (Mode APK) + Push Notification FCM (Mandiri tanpa importScripts)
+// Strategi Network-First agar data Firebase selalu real-time & instalasi SW 100% stabil di Android/iOS.
 
-importScripts('https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging-compat.js');
-
-const CACHE_NAME = 'siap-ok-ibs-v2';
-
-// Konfigurasi proyek Firebase SIAP-OK IBS
-firebase.initializeApp({
-  apiKey: 'AIzaSyABkzCpM_YpVHMVnwManhwaKuCq2Tq_g98',
-  authDomain: 'siap-ok-ibs.firebaseapp.com',
-  projectId: 'siap-ok-ibs',
-  storageBucket: 'siap-ok-ibs.firebasestorage.app',
-  messagingSenderId: '1013936794064',
-  appId: '1:1013936794064:web:6c9eddf266f6817168f1d5',
-});
-
-const messaging = firebase.messaging();
+const CACHE_NAME = 'siap-ok-ibs-v3';
 
 // Tangani pesan Push FCM saat aplikasi ditutup / layar HP terkunci
-messaging.onBackgroundMessage((payload) => {
-  const data = payload?.data || {};
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { data: { body: event.data ? event.data.text() : '' } };
+  }
+
+  const data = payload.data || payload.notification || {};
   const isCito = data.priority === 'Cito';
   const title =
     data.title ||
@@ -29,16 +21,18 @@ messaging.onBackgroundMessage((payload) => {
     data.body ||
     `${data.originUnit || 'Ruangan'}: ${data.patientName || 'Pasien baru'} — ${data.procedure || 'Tindakan operasi'}`;
 
-  self.registration.showNotification(title, {
-    body,
-    icon: '/icon.svg',
-    badge: '/icon.svg',
-    tag: data.opId || `siap-ok-${Date.now()}`,
-    renotify: true,
-    requireInteraction: isCito,
-    vibrate: isCito ? [350, 120, 350, 120, 500] : [200, 100, 200],
-    data: { url: '/' },
-  });
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      tag: data.opId || `siap-ok-${Date.now()}`,
+      renotify: true,
+      requireInteraction: isCito,
+      vibrate: isCito ? [350, 120, 350, 120, 500] : [200, 100, 200],
+      data: { url: '/' },
+    })
+  );
 });
 
 // Buka atau fokuskan aplikasi SIAP-OK saat notifikasi diketuk
