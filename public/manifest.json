@@ -1,1 +1,19 @@
-
+{
+"name": "SIAP-OK IBS RSUD dr. H. Koesnadi",
+"short_name": "SIAP-OK",
+"description": "Sistem Informasi Antrean & Penjadwalan Kamar Operasi IBS",
+"start_url": "/",
+"scope": "/",
+"display": "standalone",
+"orientation": "any",
+"background_color": "#0f172a",
+"theme_color": "#0f766e",
+"icons": [
+{
+"src": "/icon.svg",
+"sizes": "any",
+"type": "image/svg+xml",
+"purpose": "any maskable"
+}
+]
+}
