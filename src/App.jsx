@@ -845,6 +845,7 @@ export default function App() {
   );
   const [pushToken, setPushToken] = useState('');
   const [pushLoading, setPushLoading] = useState(false);
+  const [pushError, setPushError] = useState('');
 
   // 1. Inisialisasi Autentikasi Firebase terlebih dahulu (RULE 3)
   useEffect(() => {
@@ -1108,8 +1109,17 @@ export default function App() {
 
   // Daftarkan perangkat Admin OK untuk menerima Push Notification FCM (walau aplikasi ditutup)
   const handleEnablePushNotifications = async () => {
+    setPushError('');
     if (typeof window === 'undefined' || !('Notification' in window)) {
-      showToast('Browser ini belum mendukung notifikasi sistem HP', 'error');
+      const msg = 'Browser ini belum mendukung notifikasi HP. Buka lewat Google Chrome (Android) atau Safari Layar Utama (iPhone).';
+      setPushError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!window.isSecureContext) {
+      const msg = 'Notifikasi HP hanya bisa aktif pada alamat HTTPS (siap-ok-ibs.vercel.app).';
+      setPushError(msg);
+      showToast(msg, 'error');
       return;
     }
     setPushLoading(true);
@@ -1117,7 +1127,9 @@ export default function App() {
       const perm = await Notification.requestPermission();
       setPushPermission(perm);
       if (perm !== 'granted') {
-        showToast('Izin notifikasi ditolak. Aktifkan lewat setelan browser/HP.', 'error');
+        const msg = 'Izin notifikasi ditolak. Buka ikon gembok di bilah alamat Chrome → Izin → Aktifkan Notifikasi.';
+        setPushError(msg);
+        showToast('Izin notifikasi ditolak', 'error');
         setPushLoading(false);
         return;
       }
@@ -1129,23 +1141,43 @@ export default function App() {
       }
 
       const supported = await isMessagingSupported().catch(() => false);
-      if (!supported || !('serviceWorker' in navigator)) {
-        showToast('Notifikasi HP lokal aktif (FCM background belum didukung browser ini)');
+      if (!supported || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        const msg = 'Mode browser ini (misal browser bawaan WA / Incognito) belum mendukung Push latar belakang. Buka langsung di Chrome.';
+        setPushError(msg);
+        showToast('Notifikasi lokal aktif, tapi FCM latar belakang tidak didukung browser ini', 'error');
         setPushLoading(false);
         return;
       }
 
-      const swReg =
-        (await navigator.serviceWorker.getRegistration('/sw.js')) ||
-        (await navigator.serviceWorker.register('/sw.js'));
+      // Pastikan Service Worker /sw.js terdaftar DAN benar-benar aktif sebelum meminta token FCM
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      const swReg = await navigator.serviceWorker.ready;
+      await swReg.update().catch(() => {});
+
       const messaging = getMessaging(firebaseApp);
-      const token = await getToken(messaging, {
-        vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration: swReg,
-      });
+      let token = '';
+      try {
+        token = await getToken(messaging, {
+          vapidKey: FCM_VAPID_KEY,
+          serviceWorkerRegistration: swReg,
+        });
+      } catch (firstErr) {
+        // Jika ada langganan push lama yang bentrok, bersihkan lalu coba ulang sekali
+        const existingSub = await swReg.pushManager.getSubscription().catch(() => null);
+        if (existingSub) {
+          await existingSub.unsubscribe().catch(() => {});
+          token = await getToken(messaging, {
+            vapidKey: FCM_VAPID_KEY,
+            serviceWorkerRegistration: swReg,
+          });
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (token && firebaseUser) {
         setPushToken(token);
+        setPushError('');
         const tokenId = token.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', tokenId), {
           token,
@@ -1155,11 +1187,16 @@ export default function App() {
         });
         showToast('Push Notifikasi HP (Mode Latar Belakang) berhasil diaktifkan!');
       } else {
-        showToast('Izin aktif, namun token FCM belum didapat. Coba muat ulang halaman.', 'error');
+        const msg = 'Izin aktif, namun token FCM belum didapat. Coba tutup lalu buka ulang aplikasi.';
+        setPushError(msg);
+        showToast(msg, 'error');
       }
     } catch (err) {
       console.error('Enable push error:', err);
-      showToast(`Gagal mengaktifkan push: ${err?.message || 'Cek VAPID Key / HTTPS'}`, 'error');
+      const detail = err?.code || err?.message || 'Unknown error';
+      const msg = `Gagal mengaktifkan push (${detail}). Pastikan dibuka di Google Chrome biasa (bukan Incognito / browser WA).`;
+      setPushError(msg);
+      showToast(`Gagal mengaktifkan push: ${detail}`, 'error');
     } finally {
       setPushLoading(false);
     }
@@ -5850,6 +5887,11 @@ export default function App() {
                   </button>
                 )}
               </div>
+              {pushError && (
+                <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 font-semibold">
+                  {pushError}
+                </div>
+              )}
               {!FCM_VAPID_KEY && (
                 <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                   <strong>Catatan Setup:</strong> Notifikasi HP + getar saat aplikasi terbuka sudah aktif. Untuk menerima notifikasi saat aplikasi ditutup total, isi <code>FCM_VAPID_KEY</code> di <code>App.jsx</code> dan tambahkan <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> di Vercel.
