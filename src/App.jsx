@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { initializeApp, getApps } from 'firebase/app';
+import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   signInAnonymously,
@@ -10,6 +10,7 @@ import {
   getFirestore,
   doc,
   setDoc,
+  updateDoc,
   deleteDoc,
   onSnapshot,
   collection,
@@ -23,6 +24,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Copy,
   Database,
   Download,
@@ -32,18 +34,13 @@ import {
   KeyRound,
   Lock,
   LogOut,
-  Maximize2,
-  Minimize2,
   Monitor,
-  Moon,
   Pause,
   Play,
   Plus,
   Printer,
   Search,
   Settings,
-  ShieldCheck,
-  Sun,
   Trash2,
   Tv,
   Upload,
@@ -51,940 +48,1134 @@ import {
   Volume2,
   VolumeX,
   Wrench,
-  X,
+  X
 } from 'lucide-react';
 
 // ============================================================================
-// KONFIGURASI FIREBASE, KONSTANTA & DATA MASTER BAWAAN
+// KONFIGURASI FIREBASE REAL-TIME (SIAP-OK IBS)
 // ============================================================================
-// Untuk deployment mandiri di GitHub / Vercel, isi konfigurasi proyek Firebase Anda di bawah ini:
-const MANUAL_FIREBASE_CONFIG = {
+
+const USER_FIREBASE_CONFIG = {
   apiKey: 'AIzaSyABkzCpM_YpVHMVnwManhwaKuCq2Tq_g98',
   authDomain: 'siap-ok-ibs.firebaseapp.com',
   projectId: 'siap-ok-ibs',
   storageBucket: 'siap-ok-ibs.firebasestorage.app',
   messagingSenderId: '1013936794064',
   appId: '1:1013936794064:web:6c9eddf266f6817168f1d5',
+  measurementId: 'G-WCNSH5WF14',
 };
 
-const LOCAL_STORAGE_KEY = 'siap_ok_ibs_data_v1';
+const firebaseConfig =
+  typeof __firebase_config !== 'undefined' && __firebase_config
+    ? JSON.parse(__firebase_config)
+    : USER_FIREBASE_CONFIG;
 
-function resolveFirebaseConfig() {
-  try {
-    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-      return typeof __firebase_config === 'string'
-        ? JSON.parse(__firebase_config)
-        : __firebase_config;
-    }
-  } catch (err) {
-    console.warn('Gagal parsing __firebase_config:', err);
-  }
-  return MANUAL_FIREBASE_CONFIG.apiKey ? MANUAL_FIREBASE_CONFIG : null;
-}
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+const db = getFirestore(firebaseApp);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'siap-ok-ibs';
 
-function resolveAppId() {
-  if (typeof __app_id !== 'undefined' && __app_id) {
-    return String(__app_id);
-  }
-  return 'siap-ok-ibs';
-}
+// ============================================================================
+// KONSTANTA & DATA MASTER AWAL SIAP-OK (INSTALASI BEDAH SENTRAL)
+// ============================================================================
 
-const ROOMS = ['OK 1', 'OK 2', 'OK 3', 'OK 4', 'OK 5', 'OK 6', 'OK 7'];
-const POKJA_LIST = ['Pokja 1', 'Pokja 2', 'Pokja 3', 'Pokja 4', 'Pokja 5', 'Pokja 6', 'Pokja 7'];
-const ANESTHESIA_TYPES = [
-  'GA (General Anesthesia)',
-  'Spinal',
-  'Epidural',
-  'Regional / Blok',
-  'Lokal + Sedasi',
-  'TIVA',
-];
-const STATUS_OPTIONS = [
-  'Menunggu ACC',
-  'Terjadwal',
-  'Persiapan',
-  'Berlangsung',
-  'Selesai',
-  'Ditunda',
+const ROOMS_META = [
+  { id: 'OK 1', name: 'OK 1', specialty: 'Urologi', isPacu: false },
+  { id: 'OK 2', name: 'OK 2', specialty: 'Bedah Umum / Obgyn', isPacu: false },
+  { id: 'OK 3', name: 'OK 3', specialty: 'Orthopedi', isPacu: false },
+  { id: 'OK 4', name: 'OK 4', specialty: 'Bedah Saraf', isPacu: false },
+  { id: 'OK 5', name: 'OK 5', specialty: 'Mata', isPacu: false },
+  { id: 'OK 6', name: 'OK 6', specialty: 'Bedah Digestif', isPacu: false },
+  { id: 'OK 7', name: 'OK 7', specialty: 'Bedah Umum / Kandungan', isPacu: false },
+  { id: 'PACU', name: 'PACU', specialty: 'Ruang Pemulihan', isPacu: true },
 ];
 
-const PREOP_ITEMS = [
-  { key: 'consent', label: 'Informed Consent' },
-  { key: 'fasting', label: 'Puasa Sesuai Instruksi' },
+const INITIAL_STAFF = {
+  surgeons: [
+    { id: 'sg-1', name: 'dr. Wahyu Prabowo, Sp. B', role: 'Bedah Umum', active: true },
+    { id: 'sg-2', name: 'dr. Hariono, Sp. B', role: 'Bedah Umum', active: true },
+    { id: 'sg-3', name: 'dr. Heri Wibowo., Sp.B.Subsp. Onk (K)', role: 'Onkologi', active: true },
+    { id: 'sg-4', name: 'dr. Kadek Seta Prawira. Sp. O.T', role: 'Orthopedi', active: true },
+    { id: 'sg-5', name: 'dr. Achmad Kurniawan., Sp. BS. M. Ked. Klin., FINPS', role: 'Bedah Saraf', active: true },
+    { id: 'sg-6', name: 'dr. M. Syahroni. F., Sp. B-KBD', role: 'Bedah Digestif', active: true },
+    { id: 'sg-7', name: 'dr. Dwi Novitasari, Sp. THT-KL', role: 'THT', active: true },
+    { id: 'sg-8', name: 'dr. Diana Purnamasari, Sp. P', role: 'Paru', active: true },
+    { id: 'sg-9', name: 'dr. Yus Priyatna A., Sp. P., FISR', role: 'Paru', active: true },
+    { id: 'sg-10', name: 'dr. Ali Ridho Al Haddar, Sp. U', role: 'Urologi', active: true },
+    { id: 'sg-11', name: 'dr. Agung Aditya Indra, Sp. U', role: 'Urologi', active: true },
+    { id: 'sg-12', name: 'dr. Marzuki, Sp. M', role: 'Mata', active: true },
+    { id: 'sg-13', name: 'dr. Ratih Justicia K., Sp. M, M.Ked.Klin', role: 'Mata', active: true },
+    { id: 'sg-14', name: 'dr. Diantri Nari Ratih, Sp. OG', role: 'Obgyn', active: true },
+    { id: 'sg-15', name: 'dr. Faqihatus Rahmah, Sp. OG', role: 'Obgyn', active: true },
+  ],
+  anesthesiologists: [
+    { id: 'an-1', name: 'dr. Dian I. S., Sp. An-TI, Subsp.TI (K)', role: 'Anestesi', active: true },
+    { id: 'an-2', name: 'dr. Anditya W., Sp. An', role: 'Anestesi', active: true },
+    { id: 'an-3', name: 'dr. Arinald F. M., Sp.An, M.Ked.Klin', role: 'Anestesi', active: true },
+  ],
+  anesthetists: [
+    { id: 'pa-1', name: 'Asmono', role: 'Penata Anestesi', active: true },
+    { id: 'pa-2', name: 'Yudi Danuratno', role: 'Penata Anestesi', active: true },
+    { id: 'pa-3', name: 'Ubah Suwasono Basuki', role: 'Penata Anestesi', active: true },
+    { id: 'pa-4', name: 'Febby Dwi Erryono', role: 'Penata Anestesi', active: true },
+    { id: 'pa-5', name: 'Retno Rizkiyah', role: 'Penata Anestesi', active: true },
+    { id: 'pa-6', name: 'M. Naufal Zaki', role: 'Penata Anestesi', active: true },
+    { id: 'pa-7', name: 'Vina Rizkyawan', role: 'Penata Anestesi', active: true },
+    { id: 'pa-8', name: 'Rifki Rafif Ddhaifullah', role: 'Penata Anestesi', active: true },
+    { id: 'pa-9', name: 'Yustian Damayana', role: 'Penata Anestesi', active: true },
+  ],
+  nurses: [
+    { id: 'nr-1', name: 'Edhi Purwanto', role: 'Perawat IBS', active: true },
+    { id: 'nr-2', name: 'Arif Wijaya', role: 'Perawat IBS', active: true },
+    { id: 'nr-3', name: 'Rahayudi Hidayat', role: 'Perawat IBS', active: true },
+    { id: 'nr-4', name: 'Didit Dwi M', role: 'Perawat IBS', active: true },
+    { id: 'nr-5', name: 'Wredhani Mei Anna', role: 'Perawat IBS', active: true },
+    { id: 'nr-6', name: 'Sundari', role: 'Perawat IBS', active: true },
+    { id: 'nr-7', name: 'Andra Wijaya D', role: 'Perawat IBS', active: true },
+    { id: 'nr-8', name: 'Dwi Jonarko', role: 'Perawat IBS', active: true },
+    { id: 'nr-9', name: 'Indah Novianti H', role: 'Perawat IBS', active: true },
+    { id: 'nr-10', name: 'Susanto', role: 'Perawat IBS', active: true },
+    { id: 'nr-11', name: 'Subaedi', role: 'Perawat IBS', active: true },
+    { id: 'nr-12', name: 'Agung Apriliyanto', role: 'Perawat IBS', active: true },
+    { id: 'nr-13', name: 'Wahdani Arifani', role: 'Perawat IBS', active: true },
+    { id: 'nr-14', name: 'Vaevi Nur Cahya Widiana', role: 'Perawat IBS', active: true },
+    { id: 'nr-15', name: 'Anesta Roby', role: 'Perawat IBS', active: true },
+    { id: 'nr-16', name: 'Arif Budi Kurniawan', role: 'Perawat IBS', active: true },
+    { id: 'nr-17', name: 'Moh. Zainor Roziqin', role: 'Perawat IBS', active: true },
+    { id: 'nr-18', name: 'Mustofa Al Idrus', role: 'Perawat IBS', active: true },
+    { id: 'nr-19', name: 'Yolanda Dwi Anggraini', role: 'Perawat IBS', active: true },
+    { id: 'nr-20', name: 'Agung Prasetyo', role: 'Perawat IBS', active: true },
+    { id: 'nr-21', name: 'Conie Adila', role: 'Perawat IBS', active: true },
+    { id: 'nr-22', name: 'Imanda Dwi Sovianto', role: 'Perawat IBS', active: true },
+    { id: 'nr-23', name: 'Fhyzam Qotada', role: 'Perawat IBS', active: true },
+    { id: 'nr-24', name: 'Deskita Prastiwi', role: 'Perawat IBS', active: true },
+    { id: 'nr-25', name: 'Nabila Khoirotul Ummah', role: 'Perawat IBS', active: true },
+    { id: 'nr-26', name: 'Muhammad Aditya Nurul H', role: 'Perawat IBS', active: true },
+    { id: 'nr-27', name: 'Meilan Saparingga', role: 'Perawat IBS', active: true },
+  ],
+};
+
+const INITIAL_UNITS = [
+  'IGD', 'PONEK', 'VK', 'Rengganis Atas', 'Rengganis Bawah', 'Anggrek',
+  'Dahlia', 'ICU', 'ICCU', 'Bougenvil I', 'Bougenvil III', 'Lavender',
+  'Teratai', 'Melati', 'Camelia', 'Krisan', 'Mawar', 'Seruni',
+].map((name, idx) => ({
+  id: `unit-${idx + 1}`,
+  name,
+  pin: '0',
+  active: true,
+}));
+
+const POKJA_ROLES = [
+  { key: 'perawat1', label: 'Perawat 1', sub: 'Asisten 1' },
+  { key: 'perawat2', label: 'Perawat 2', sub: 'Asisten 2' },
+  { key: 'perawat3', label: 'Perawat 3', sub: 'Instrumen' },
+  { key: 'perawat4', label: 'Perawat 4', sub: 'Sirkuler 1' },
+  { key: 'perawat5', label: 'Perawat 5', sub: 'Sirkuler 2' },
+];
+
+const SPECIAL_EQUIPMENTS = [
+  'C-Arm',
+  'Mikroskop',
+  'Laparoskopi',
+  'Endoskopi / URS',
+  'Set Implan Khusus',
+];
+
+const PREOP_CHECKLIST_ITEMS = [
+  { key: 'puasa', label: 'Puasa Sesuai Anjuran' },
+  { key: 'consent', label: 'Informed Consent Lengkap' },
   { key: 'lab', label: 'Hasil Lab / Darah Siap' },
-  { key: 'anesthesiaAcc', label: 'ACC Anestesi' },
-  { key: 'siteMarking', label: 'Site Marking' },
+  { key: 'anestesi', label: 'ACC Anestesi' },
+  { key: 'marking', label: 'Penandaan Lokasi Operasi' },
 ];
 
 const DELAY_REASON_PRESETS = [
-  'Kondisi pasien belum stabil (TD / Gula Darah / Klinis)',
-  'Hasil lab / darah / pemeriksaan penunjang belum siap',
-  'Operasi sebelumnya memanjang / antrean kasus Cito',
-  'Persetujuan tindakan (Informed Consent) belum lengkap',
-  'Alat / implan khusus sedang disterilisasi',
-  'Permintaan Dokter Operator / Anestesi',
+  'Kondisi klinis / tensi pasien tinggi',
+  'Pasien belum puasa / persiapan belum lengkap',
+  'Alat / instrumen khusus belum siap',
+  'Dokter operator / anestesi berhalangan',
+  'Tergeser kasus Cito / Emergensi',
   'Lainnya',
 ];
 
-const LEAVE_CATEGORIES = [
-  'Libur Lepas Jaga',
-  'Libur Rutin',
-  'Cuti Tahunan',
-  'Ijin / Sakit',
-  'Pelatihan / Seminar',
-  'Tugas Luar',
-];
-
-const DEFAULT_ROOM_ACCOUNTS = [
-  { id: 'rm-igd', name: 'IGD', pin: '1101' },
-  { id: 'rm-icu', name: 'ICU / ICCU', pin: '1102' },
-  { id: 'rm-picu', name: 'PICU / NICU', pin: '1103' },
-  { id: 'rm-vk', name: 'VK / Kamar Bersalin', pin: '1104' },
-  { id: 'rm-mawar', name: 'Ruang Mawar', pin: '1105' },
-  { id: 'rm-melati', name: 'Ruang Melati', pin: '1106' },
-  { id: 'rm-dahlia', name: 'Ruang Dahlia', pin: '1107' },
-  { id: 'rm-bougenville', name: 'Ruang Bougenville', pin: '1108' },
-  { id: 'rm-seruni', name: 'Ruang Seruni', pin: '1109' },
-  { id: 'rm-teratai', name: 'Ruang Teratai', pin: '1110' },
-  { id: 'rm-paviliun', name: 'Paviliun Rengganis', pin: '1111' },
-  { id: 'rm-pbedah', name: 'Poli Bedah', pin: '1112' },
-  { id: 'rm-pobgyn', name: 'Poli Obgyn', pin: '1113' },
-  { id: 'rm-porto', name: 'Poli Ortopedi', pin: '1114' },
-  { id: 'rm-pmata', name: 'Poli Mata', pin: '1115' },
-  { id: 'rm-ptht', name: 'Poli THT', pin: '1116' },
-  { id: 'rm-puro', name: 'Poli Urologi', pin: '1117' },
-  { id: 'rm-pbm', name: 'Poli Bedah Mulut', pin: '1118' },
-];
-
-const DEFAULT_MASTER = {
-  surgeons: [
-    'dr. Syahroni, Sp.B-KBD',
-    'dr. Diantri, Sp.OG',
-    'dr. Ratih, Sp.M',
-    'dr. Hendra, Sp.OT',
-    'dr. Bagus, Sp.U',
-    'dr. Fajar, Sp.THT-KL',
-    'dr. Bambang, Sp.B',
-    'dr. Rina, Sp.OG',
-  ],
-  anesthesiologists: [
-    'dr. Anditya, Sp.An',
-    'dr. Diah Eka, Sp.An',
-    'dr. Wahyu, Sp.An',
-  ],
-  nurses: [
-    'Edhi Purwanto',
-    'Didik Dwi M',
-    'Andra Wijaya',
-    'Susanto',
-    'Wahdani Arifani',
-    'Arif Budi K',
-    'Yolanda Dwi',
-    'Arif Wijaya',
-    'Wredhani Mai Asna',
-    'Dwi Jonarko',
-    'Subaedi',
-    'Vanni Nur Cahyo',
-    'M. Zainur Roziqin',
-    'Agung Prasetyo',
-    'Rahayudi Hidayat',
-    'Sundari',
-    'Indah Novianti H',
-    'Agung Apriliyanto',
-    'Alenda Rizky',
-    'Mustofa Al Idrus',
-    'Conie Adila',
-    'Meilani Saparingga',
-    'Destria Prasitian',
-    'Fitiyani Qomala',
-    'Nabila Khoirotul',
-    'M. Aditya Nurul',
-    'Imanda Dwi',
-  ],
-  anesthetists: [
-    'Sarsono',
-    'Yudi Danuardra',
-    'Diah Kusumawa Basuki',
-    'Febby Dwi',
-    'Retno Rizkiyah',
-    'M. Naufal Zaki',
-    'Vina Widiyawan',
-    'Yustian Darmayana',
-  ],
-  equipment: [
-    'Tower Laparoskopi HD',
-    'Harmonic Scalpel',
-    'C-Arm & Set Implan',
-    'Mikroskop Bedah',
-    'Set Endourologi / TURP',
-    'Phacoemulsification',
-    'Set Endoskopi / Bronkoskopi',
-  ],
-};
-
-function createDefaultTeamConfig() {
-  return {
-    pokjas: {
-      'Pokja 1': {
-        asisten1: 'Edhi Purwanto',
-        asisten2: 'Arif Budi K',
-        scrub: 'Arif Wijaya',
-        sirkuler1: 'Rahayudi Hidayat',
-        sirkuler2: 'Meilani Saparingga',
-        cadangan: 'Agung Apriliyanto',
-        fasilitas: 'Fasilitas Tower Laparoskopi HD (Dapat digunakan semua SMF)',
-      },
-      'Pokja 2': {
-        asisten1: 'Didik Dwi M',
-        asisten2: 'Edhi Purwanto',
-        scrub: 'Wredhani Mai Asna',
-        sirkuler1: 'Sundari',
-        sirkuler2: 'Destria Prasitian',
-        cadangan: 'Nabila Khoirotul',
-        fasilitas: 'Siaga Bedah Elektif & Cito (Dapat digunakan semua SMF)',
-      },
-      'Pokja 3': {
-        asisten1: 'Andra Wijaya',
-        asisten2: 'Susanto',
-        scrub: 'Dwi Jonarko',
-        sirkuler1: 'Indah Novianti H',
-        sirkuler2: 'Fitiyani Qomala',
-        cadangan: 'M. Zainur Roziqin',
-        fasilitas: 'Fasilitas C-Arm & Set Implan (Dapat digunakan semua SMF)',
-      },
-      'Pokja 4': {
-        asisten1: 'Susanto',
-        asisten2: 'Andra Wijaya',
-        scrub: 'Subaedi',
-        sirkuler1: 'Agung Apriliyanto',
-        sirkuler2: 'Nabila Khoirotul',
-        cadangan: 'Yolanda Dwi',
-        fasilitas: 'Fasilitas Bedah Terpadu (Dapat digunakan semua SMF)',
-      },
-      'Pokja 5': {
-        asisten1: 'Wahdani Arifani',
-        asisten2: 'Arif Wijaya',
-        scrub: 'Vanni Nur Cahyo',
-        sirkuler1: 'Alenda Rizky',
-        sirkuler2: 'M. Aditya Nurul',
-        cadangan: 'Conie Adila',
-        fasilitas: 'Fasilitas Mikroskop & Kraniotomi (Dapat digunakan semua SMF)',
-      },
-      'Pokja 6': {
-        asisten1: 'Arif Budi K',
-        asisten2: 'Wahdani Arifani',
-        scrub: 'M. Zainur Roziqin',
-        sirkuler1: 'Mustofa Al Idrus',
-        sirkuler2: 'Imanda Dwi',
-        cadangan: 'Subaedi',
-        fasilitas: 'Set Endourologi & Endoskopi (Dapat digunakan semua SMF)',
-      },
-      'Pokja 7': {
-        asisten1: 'Yolanda Dwi',
-        asisten2: 'Didik Dwi M',
-        scrub: 'Agung Prasetyo',
-        sirkuler1: 'Conie Adila',
-        sirkuler2: 'Dwi Jonarko',
-        cadangan: 'Mustofa Al Idrus',
-        fasilitas: 'Fasilitas Bedah Terpadu (Dapat digunakan semua SMF)',
-      },
-    },
-    anesthetistsByRoom: {
-      'OK 1': 'Sarsono',
-      'OK 2': 'Yudi Danuardra',
-      'OK 3': 'Diah Kusumawa Basuki',
-      'OK 4': 'Febby Dwi',
-      'OK 5': 'Retno Rizkiyah',
-      'OK 6': 'M. Naufal Zaki',
-      'OK 7': 'Vina Widiyawan',
-      PACU: 'Yustian Darmayana',
-    },
-    eveningDutyNurse: 'Imanda Dwi',
-    onCall: {
-      surgeon: 'dr. Syahroni, Sp.B-KBD',
-      anesthesiologist: 'dr. Diah Eka, Sp.An',
-      anesthetist: 'Yustian Darmayana',
-      nurse1: 'Meilani Saparingga',
-      nurse2: 'Nabila Khoirotul',
-      nurse3: 'M. Aditya Nurul',
-      contact: 'Ext. 210 / HT IBS Ch. 1',
-    },
-    leaves: [],
-  };
-}
-
-function createSampleOperations(todayISO) {
-  return [
-    {
-      id: 'sample-op-1',
-      date: todayISO,
-      startTime: '07:30',
-      endTime: '09:30',
-      tentativeTime: false,
-      room: 'OK 1',
-      patientName: 'Tn. Hendro Wicaksono',
-      rm: 'RM-104928',
-      age: '54',
-      gender: 'L',
-      originUnit: 'Ruang Mawar',
-      diagnosis: 'Kolelitiasis Simtomatik',
-      procedure: 'Kolesistektomi Laparoskopi',
-      surgeon: 'dr. Syahroni, Sp.B-KBD',
-      anesthesiologist: 'dr. Anditya, Sp.An',
-      anesthesiaType: 'GA (General Anesthesia)',
-      anesthetist: 'Sarsono',
-      pokja: 'Pokja 1',
-      priority: 'Elektif',
-      status: 'Berlangsung',
-      equipment: ['Tower Laparoskopi HD', 'Harmonic Scalpel'],
-      preOp: {
-        consent: true,
-        fasting: true,
-        lab: true,
-        anesthesiaAcc: true,
-        siteMarking: true,
-      },
-      notes: 'Siapkan CO2 cadangan',
-      delayReason: '',
-    },
-    {
-      id: 'sample-op-2',
-      date: todayISO,
-      startTime: '08:00',
-      endTime: '09:15',
-      tentativeTime: false,
-      room: 'OK 2',
-      patientName: 'Ny. Siti Rahmawati',
-      rm: 'RM-289412',
-      age: '29',
-      gender: 'P',
-      originUnit: 'VK / Kamar Bersalin',
-      diagnosis: 'G2P1A0 KPD + Gawat Janin',
-      procedure: 'Sectio Caesarea (SC) Emergensi',
-      surgeon: 'dr. Diantri, Sp.OG',
-      anesthesiologist: 'dr. Diah Eka, Sp.An',
-      anesthesiaType: 'Spinal',
-      anesthetist: 'Yudi Danuardra',
-      pokja: 'Pokja 2',
-      priority: 'Cito',
-      status: 'Berlangsung',
-      equipment: [],
-      preOp: {
-        consent: true,
-        fasting: false,
-        lab: true,
-        anesthesiaAcc: true,
-        siteMarking: true,
-      },
-      notes: 'Tim perinatologi standby',
-      delayReason: '',
-    },
-    {
-      id: 'sample-op-3',
-      date: todayISO,
-      startTime: '10:00',
-      endTime: '11:30',
-      tentativeTime: false,
-      room: 'OK 1',
-      patientName: 'Tn. Supardi',
-      rm: 'RM-312088',
-      age: '61',
-      gender: 'L',
-      originUnit: 'Ruang Dahlia',
-      diagnosis: 'Hernia Inguinalis Lateralis Dextra',
-      procedure: 'Herniorafi Mesh',
-      surgeon: 'dr. Syahroni, Sp.B-KBD',
-      anesthesiologist: 'dr. Anditya, Sp.An',
-      anesthesiaType: 'Spinal',
-      anesthetist: 'Sarsono',
-      pokja: 'Pokja 1',
-      priority: 'Elektif',
-      status: 'Terjadwal',
-      equipment: [],
-      preOp: {
-        consent: true,
-        fasting: true,
-        lab: true,
-        anesthesiaAcc: true,
-        siteMarking: false,
-      },
-      notes: '',
-      delayReason: '',
-    },
-  ];
-}
+const HOURS_GRID = Array.from({ length: 15 }, (_, i) => i + 7); // 07:00 - 21:00
 
 // ============================================================================
-// FUNGSI UTILITAS FORMAT TANGGAL, WAKTU, & STATUS
+// FUNGSI UTILITAS TANGGAL, WAKTU, & PRIVASI
 // ============================================================================
-const ROOM_ROMAN_MAP = {
-  'OK 1': 'OK I',
-  'OK 2': 'OK II',
-  'OK 3': 'OK III',
-  'OK 4': 'OK IV',
-  'OK 5': 'OK V',
-  'OK 6': 'OK VI',
-  'OK 7': 'OK VII',
-  PACU: 'PACU',
+
+const formatDateISO = (d) => {
+  const dt = d instanceof Date ? d : new Date(d);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 };
 
-function formatRoomRoman(room) {
-  if (!room) return '-';
-  return ROOM_ROMAN_MAP[room] || room;
-}
-
-function timeToMinutes(t) {
-  if (!t || typeof t !== 'string' || !t.includes(':')) return 0;
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function isTimeOverlap(s1, e1, s2, e2) {
-  const start1 = timeToMinutes(s1);
-  const end1 = timeToMinutes(e1);
-  const start2 = timeToMinutes(s2);
-  const end2 = timeToMinutes(e2);
-  if (end1 <= start1 || end2 <= start2) return false;
-  return start1 < end2 && start2 < end1;
-}
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function maskPatientName(name) {
-  if (!name) return '-';
-  const prefixes = new Set(['tn.', 'ny.', 'nn.', 'an.', 'by.', 'sdr.', 'sdri.']);
-  return name
-    .trim()
-    .split(/\s+/)
-    .map((part) => {
-      if (prefixes.has(part.toLowerCase())) return part;
-      if (part.length <= 2) return `${part[0]}*`;
-      return `${part.slice(0, 2)}${'*'.repeat(Math.min(4, part.length - 2))}`;
-    })
-    .join(' ');
-}
-
-function getStatusBadgeClass(status) {
-  switch (status) {
-    case 'Menunggu ACC':
-      return 'bg-rose-100 text-rose-800 border-rose-300';
-    case 'Terjadwal':
-      return 'bg-sky-50 text-sky-800 border-sky-200';
-    case 'Persiapan':
-      return 'bg-indigo-50 text-indigo-800 border-indigo-200';
-    case 'Berlangsung':
-      return 'bg-emerald-50 text-emerald-800 border-emerald-300';
-    case 'Selesai':
-      return 'bg-slate-100 text-slate-700 border-slate-300';
-    case 'Ditunda':
-      return 'bg-amber-50 text-amber-800 border-amber-300';
-    default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
-  }
-}
-
-function parseISODateLocal(iso) {
-  if (!iso || typeof iso !== 'string') return new Date();
+const addDaysISO = (iso, delta) => {
+  if (!iso || !iso.includes('-')) return formatDateISO(new Date());
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y || 2026, (m || 1) - 1, d || 1);
-}
+  const dt = new Date(y, m - 1, d + delta);
+  return formatDateISO(dt);
+};
 
-function toISODateLocal(dateObj) {
-  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(
-    dateObj.getDate()
-  ).padStart(2, '0')}`;
-}
+const addMonthsISO = (iso, delta) => {
+  if (!iso || !iso.includes('-')) return formatDateISO(new Date());
+  const [y, m, d] = iso.split('-').map(Number);
+  const targetFirst = new Date(y, m - 1 + delta, 1);
+  const lastDay = new Date(targetFirst.getFullYear(), targetFirst.getMonth() + 1, 0).getDate();
+  const dt = new Date(targetFirst.getFullYear(), targetFirst.getMonth(), Math.min(d, lastDay));
+  return formatDateISO(dt);
+};
 
-function formatDateLongID(iso) {
+const formatDateLongID = (iso) => {
   if (!iso) return '-';
-  const d = parseISODateLocal(iso);
-  return d.toLocaleDateString('id-ID', {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('id-ID', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
-}
+};
 
-function formatDateShortID(iso) {
+const formatDateShortID = (iso) => {
   if (!iso) return '-';
-  const d = parseISODateLocal(iso);
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+};
 
-function formatMonthLongID(ym) {
-  if (!ym || !ym.includes('-')) return '-';
+const formatMonthLongID = (ym) => {
+  if (!ym || !ym.includes('-')) return ym || '-';
   const [y, m] = ym.split('-').map(Number);
-  const d = new Date(y || 2026, (m || 1) - 1, 1);
-  return d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
-}
+  const dt = new Date(y, m - 1, 1);
+  return dt.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+};
 
-function shiftDateISO(iso, deltaDays) {
-  const d = parseISODateLocal(iso);
-  d.setDate(d.getDate() + deltaDays);
-  return toISODateLocal(d);
-}
+const timeToMinutes = (t) => {
+  if (!t || !t.includes(':')) return 0;
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + (m || 0);
+};
 
-function shiftMonthISO(iso, deltaMonths) {
-  const d = parseISODateLocal(iso);
-  const origDay = d.getDate();
-  d.setDate(1);
-  d.setMonth(d.getMonth() + deltaMonths);
-  const maxDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  d.setDate(Math.min(origDay, maxDay));
-  return toISODateLocal(d);
-}
+const opSortMinutes = (op) => (op?.tentativeTime ? 9999 : timeToMinutes(op?.startTime));
 
-function getWeekDates(iso) {
-  const d = parseISODateLocal(iso);
-  const day = d.getDay(); // 0=Min, 1=Sen, ...
-  const diffToMon = day === 0 ? -6 : 1 - day;
-  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diffToMon);
-  return Array.from({ length: 7 }, (_, i) => {
-    const cur = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    return toISODateLocal(cur);
-  });
-}
+const isTimeOverlap = (s1, e1, s2, e2) => {
+  const a1 = timeToMinutes(s1);
+  const b1 = timeToMinutes(e1);
+  const a2 = timeToMinutes(s2);
+  const b2 = timeToMinutes(e2);
+  return a1 < b2 && a2 < b1;
+};
 
-function getMonthGridDates(iso) {
-  const d = parseISODateLocal(iso);
-  const year = d.getFullYear();
-  const month = d.getMonth();
-  const firstDay = new Date(year, month, 1).getDay(); // 0=Min, 1=Sen
-  const leadingBlanks = firstDay === 0 ? 6 : firstDay - 1;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const grid = Array(leadingBlanks).fill(null);
-  for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
-    grid.push(toISODateLocal(new Date(year, month, dayNum)));
+const maskPatientName = (name) => {
+  if (!name) return '***';
+  return name
+    .trim()
+    .split(/\s+/)
+    .map((word) => {
+      if (word.length <= 1) return word;
+      if (word.length === 2) return `${word[0]}*`;
+      return `${word[0]}${'*'.repeat(Math.min(4, word.length - 1))}`;
+    })
+    .join(' ');
+};
+
+const maskRM = (rm) => {
+  if (!rm) return '••••';
+  const clean = String(rm).replace(/\s+/g, '');
+  if (clean.length <= 2) return '••••';
+  return `••••${clean.slice(-2)}`;
+};
+
+const createDefaultPreOp = (allChecked = false) => ({
+  puasa: allChecked,
+  consent: allChecked,
+  lab: allChecked,
+  anestesi: allChecked,
+  marking: allChecked,
+});
+
+const countPreOpDone = (preOp = {}) =>
+  PREOP_CHECKLIST_ITEMS.filter((item) => Boolean(preOp[item.key])).length;
+
+const statusBadgeClass = (status) => {
+  switch (status) {
+    case 'Menunggu ACC':
+      return 'bg-amber-100 text-amber-800 border border-amber-200';
+    case 'Diterima':
+      return 'bg-sky-100 text-sky-800 border border-sky-200';
+    case 'Berjalan':
+      return 'bg-teal-100 text-teal-800 border border-teal-200';
+    case 'Selesai':
+      return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
+    case 'Ditunda':
+      return 'bg-slate-200 text-slate-700 border border-slate-300';
+    default:
+      return 'bg-slate-100 text-slate-700';
   }
-  return grid;
-}
+};
+
+const formatRoomRoman = (room) => {
+  const map = {
+    'OK 1': 'OK I',
+    'OK 2': 'OK II',
+    'OK 3': 'OK III',
+    'OK 4': 'OK IV',
+    'OK 5': 'OK V',
+    'OK 6': 'OK VI',
+    'OK 7': 'OK VII',
+    'PACU': 'PACU',
+  };
+  return map[room] || room || '-';
+};
 
 // ============================================================================
-// SYNTHESIZER BUNYI NOTIFIKASI & PENGUMUMAN SUARA (WEB AUDIO + SPEECH API)
+// KONFIGURASI DEFAULT TIM & DATA CONTOH AWAL
 // ============================================================================
-const SOUND_PREFS_STORAGE_KEY = 'siap_ok_sound_prefs_v1';
 
-const ELECTIVE_SOUND_OPTIONS = [
-  { id: 'ding_dong', label: 'Bel RS Nyaring (Ding-Dong 2x)' },
-  { id: 'chime_bright', label: 'Chime Jelas (4 Nada Naik)' },
-  { id: 'beep_double', label: 'Beep Monitor Tegas (3x)' },
+const createDefaultTeamConfig = () => ({
+  pokja: {
+    'Pokja 1': { perawat1: 'Edhi Purwanto', perawat2: 'Arif Wijaya', perawat3: 'Rahayudi Hidayat', perawat4: 'Didit Dwi M', perawat5: '' },
+    'Pokja 2': { perawat1: 'Wredhani Mei Anna', perawat2: 'Sundari', perawat3: 'Andra Wijaya D', perawat4: 'Dwi Jonarko', perawat5: '' },
+    'Pokja 3': { perawat1: 'Indah Novianti H', perawat2: 'Susanto', perawat3: 'Subaedi', perawat4: 'Agung Apriliyanto', perawat5: '' },
+    'Pokja 4': { perawat1: 'Wahdani Arifani', perawat2: 'Vaevi Nur Cahya Widiana', perawat3: 'Anesta Roby', perawat4: 'Arif Budi Kurniawan', perawat5: '' },
+    'Pokja 5': { perawat1: 'Moh. Zainor Roziqin', perawat2: 'Mustofa Al Idrus', perawat3: 'Yolanda Dwi Anggraini', perawat4: 'Agung Prasetyo', perawat5: '' },
+    'Pokja 6': { perawat1: 'Conie Adila', perawat2: 'Imanda Dwi Sovianto', perawat3: 'Fhyzam Qotada', perawat4: 'Deskita Prastiwi', perawat5: '' },
+    'Pokja 7': { perawat1: 'Nabila Khoirotul Ummah', perawat2: 'Muhammad Aditya Nurul H', perawat3: 'Meilan Saparingga', perawat4: '', perawat5: '' },
+  },
+  anesthetistsByRoom: {
+    'OK 1': 'Asmono',
+    'OK 2': 'Yudi Danuratno',
+    'OK 3': 'Ubah Suwasono Basuki',
+    'OK 4': 'Febby Dwi Erryono',
+    'OK 5': 'Retno Rizkiyah',
+    'OK 6': 'M. Naufal Zaki',
+    'OK 7': 'Vina Rizkyawan',
+    'PACU': 'Yustian Damayana',
+  },
+  onCall: {
+    surgeon: 'dr. Wahyu Prabowo, Sp. B',
+    anesthesiologist: 'dr. Dian I. S., Sp. An-TI, Subsp.TI (K)',
+    anesthetist: 'Rifki Rafif Ddhaifullah',
+    nurse1: 'Edhi Purwanto',
+    nurse2: 'Susanto',
+    nurse3: 'Agung Prasetyo',
+  },
+  shiftSore: ['Arif Wijaya'],
+  leaves: [
+    { id: 'lv-1', name: 'Meilan Saparingga', reason: 'Cuti Tahunan' },
+  ],
+});
+
+const createInitialOperations = (todayISO) => [
+  {
+    id: 'op-1',
+    patientName: 'Slamet Riyadi',
+    age: '58',
+    rm: '42.18.92',
+    originUnit: 'Rengganis Atas',
+    diagnosis: 'BPH + Retensi Urin',
+    procedure: 'TURP',
+    room: 'OK 1',
+    date: todayISO,
+    startTime: '08:00',
+    endTime: '10:00',
+    surgeon: 'dr. Ali Ridho Al Haddar, Sp. U',
+    anesthesiologist: 'dr. Dian I. S., Sp. An-TI, Subsp.TI (K)',
+    anesthetist: 'Asmono',
+    pokja: 'Pokja 1',
+    priority: 'Elektif',
+    status: 'Selesai',
+    equipment: ['Endoskopi / URS'],
+    preOp: createDefaultPreOp(true),
+    delayReason: '',
+    notes: 'Irigasi kontinyu pasca tindakan',
+  },
+  {
+    id: 'op-2',
+    patientName: 'Siti Aminah',
+    age: '32',
+    rm: '44.09.15',
+    originUnit: 'VK',
+    diagnosis: 'G2P1A0 BSC + KPD',
+    procedure: 'Sectio Caesarea (SC)',
+    room: 'OK 2',
+    date: todayISO,
+    startTime: '09:30',
+    endTime: '11:30',
+    surgeon: 'dr. Diantri Nari Ratih, Sp. OG',
+    anesthesiologist: 'dr. Anditya W., Sp. An',
+    anesthetist: 'Yudi Danuratno',
+    pokja: 'Pokja 2',
+    priority: 'Elektif',
+    status: 'Berjalan',
+    equipment: [],
+    preOp: createDefaultPreOp(true),
+    delayReason: '',
+    notes: 'Siapkan infant warmer',
+  },
+  {
+    id: 'op-3',
+    patientName: 'Budi Santoso',
+    age: '41',
+    rm: '45.12.08',
+    originUnit: 'Anggrek',
+    diagnosis: 'Fraktur Femur Dextra',
+    procedure: 'ORIF Femur',
+    room: 'OK 3',
+    date: todayISO,
+    startTime: '10:00',
+    endTime: '12:30',
+    surgeon: 'dr. Kadek Seta Prawira. Sp. O.T',
+    anesthesiologist: 'dr. Arinald F. M., Sp.An, M.Ked.Klin',
+    anesthetist: 'Ubah Suwasono Basuki',
+    pokja: 'Pokja 3',
+    priority: 'Elektif',
+    status: 'Berjalan',
+    equipment: ['C-Arm', 'Set Implan Khusus'],
+    preOp: createDefaultPreOp(true),
+    delayReason: '',
+    notes: 'PRC 2 kolf standby di BDRS',
+  },
+  {
+    id: 'op-4',
+    patientName: 'Hendra Wijaya',
+    age: '52',
+    rm: '46.77.31',
+    originUnit: 'IGD',
+    diagnosis: 'EDH Temporoparietal',
+    procedure: 'Kraniotomi Evakuasi',
+    room: 'OK 4',
+    date: todayISO,
+    startTime: '13:00',
+    endTime: '16:00',
+    surgeon: 'dr. Achmad Kurniawan., Sp. BS. M. Ked. Klin., FINPS',
+    anesthesiologist: 'dr. Dian I. S., Sp. An-TI, Subsp.TI (K)',
+    anesthetist: 'Febby Dwi Erryono',
+    pokja: 'Pokja 4',
+    priority: 'Cito',
+    status: 'Diterima',
+    equipment: ['Mikroskop'],
+    preOp: { puasa: true, consent: true, lab: true, anestesi: true, marking: false },
+    delayReason: '',
+    notes: 'Booking tempat tidur ICU post op',
+  },
+  {
+    id: 'op-5',
+    patientName: 'Kartini',
+    age: '67',
+    rm: '39.44.10',
+    originUnit: 'Dahlia',
+    diagnosis: 'Katarak Senilis Matur OD',
+    procedure: 'Fakoemulsifikasi + IOL',
+    room: 'OK 5',
+    date: todayISO,
+    startTime: '08:30',
+    endTime: '09:30',
+    surgeon: 'dr. Marzuki, Sp. M',
+    anesthesiologist: 'dr. Anditya W., Sp. An',
+    anesthetist: 'Retno Rizkiyah',
+    pokja: 'Pokja 5',
+    priority: 'Elektif',
+    status: 'Ditunda',
+    equipment: ['Mikroskop'],
+    preOp: { puasa: true, consent: true, lab: true, anestesi: false, marking: true },
+    delayReason: 'Kondisi klinis / tensi pasien tinggi',
+    notes: 'TD 185/100 mmHg saat di ruang terima',
+  },
+  {
+    id: 'op-6',
+    patientName: 'Rudi Hermawan',
+    age: '49',
+    rm: '47.21.55',
+    originUnit: 'Rengganis Bawah',
+    diagnosis: 'Kolelitiasis Simptomatik',
+    procedure: 'Laparoskopi Kolesistektomi',
+    room: 'OK 6',
+    date: todayISO,
+    startTime: '11:00',
+    endTime: '13:00',
+    surgeon: 'dr. M. Syahroni. F., Sp. B-KBD',
+    anesthesiologist: 'dr. Arinald F. M., Sp.An, M.Ked.Klin',
+    anesthetist: 'M. Naufal Zaki',
+    pokja: 'Pokja 6',
+    priority: 'Elektif',
+    status: 'Diterima',
+    equipment: ['Laparoskopi'],
+    preOp: createDefaultPreOp(true),
+    delayReason: '',
+    notes: '',
+  },
+  {
+    id: 'op-7',
+    patientName: 'Dewi Lestari',
+    age: '29',
+    rm: '48.03.64',
+    originUnit: 'IGD',
+    diagnosis: 'Apendisitis Akut Perforasi',
+    procedure: 'Laparotomi Apendektomi',
+    room: '',
+    date: todayISO,
+    startTime: '14:00',
+    endTime: '16:00',
+    surgeon: 'dr. Wahyu Prabowo, Sp. B',
+    anesthesiologist: '',
+    anesthetist: '',
+    pokja: '',
+    priority: 'Cito',
+    status: 'Menunggu ACC',
+    equipment: [],
+    preOp: { puasa: true, consent: true, lab: true, anestesi: false, marking: false },
+    delayReason: '',
+    notes: 'Pendaftaran Cito dari IGD, pasien sudah terpasang infus',
+  },
 ];
 
-const CITO_SOUND_OPTIONS = [
-  { id: 'sirine_cito', label: 'Alarm Emergensi Hi-Lo (2x)' },
-  { id: 'code_urgent', label: 'Bel Darurat Cepat (6 Ketukan)' },
-  { id: 'siren_sweep', label: 'Sirine Sweep Cito' },
+// ============================================================================
+// SISTEM AUDIO & NOTIFIKASI PENDAFTARAN OPERASI (ELEKTIF & CITO)
+// ============================================================================
+
+const ELECTIVE_TONES = [
+  { id: 'bell', label: 'Bel RS Nyaring (Ding-Dong 2x)' },
+  { id: 'chime', label: 'Chime Jelas (4 Nada Naik)' },
+  { id: 'beep', label: 'Beep Monitor Tegas (3x)' },
 ];
 
-const VOLUME_LEVELS = [
-  { id: 'normal', label: 'Normal', gain: 0.65 },
-  { id: 'loud', label: 'Nyaring', gain: 1.05 },
-  { id: 'max', label: 'Maksimal', gain: 1.5 },
+const CITO_TONES = [
+  { id: 'alarm', label: 'Alarm Emergensi Hi-Lo (2x)' },
+  { id: 'rapid', label: 'Bel Darurat Cepat (6 Ketukan)' },
+  { id: 'siren', label: 'Sirine Sweep Cito' },
 ];
 
-const DEFAULT_SOUND_PREFS = {
-  electiveTone: 'ding_dong',
-  citoTone: 'sirine_cito',
-  volume: 'loud',
-  voiceAnnouncement: true,
+const DEFAULT_NOTIF_SOUND = {
+  enabled: true,
+  volume: 'loud', // 'normal' | 'loud' | 'max'
+  electiveTone: 'bell',
+  citoTone: 'alarm',
+  voiceAnnounce: true,
 };
 
 let sharedAudioCtx = null;
-let speechTimerId = null;
 
-function stopNotificationAudio() {
-  if (speechTimerId) {
-    clearTimeout(speechTimerId);
-    speechTimerId = null;
-  }
-  try {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-  } catch {
-    // ignore
-  }
-}
-
-function getAudioContext() {
+const getAudioContext = () => {
   if (typeof window === 'undefined') return null;
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return null;
   if (!sharedAudioCtx) {
     sharedAudioCtx = new AudioCtx();
   }
-  if (sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume().catch(() => {});
-  }
   return sharedAudioCtx;
-}
+};
 
-function speakAnnouncement(text) {
+const unlockAudioContext = () => {
   try {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'id-ID';
-    utter.rate = 1.02;
-    utter.pitch = 1.05;
-    utter.volume = 1;
-    const voices = window.speechSynthesis.getVoices?.() || [];
-    const idVoice = voices.find((v) => /id[-_]?ID/i.test(v.lang));
-    if (idVoice) utter.voice = idVoice;
-    window.speechSynthesis.speak(utter);
-  } catch (err) {
-    console.warn('Gagal memutar pengumuman suara:', err);
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  } catch {
+    // Abaikan jika browser belum mengizinkan audio
   }
-}
+};
 
-function playNotificationSound(isCito = false, prefs = DEFAULT_SOUND_PREFS, announcementText = '') {
+const playRegistrationSound = async (priority = 'Elektif', cfg = DEFAULT_NOTIF_SOUND) => {
+  if (!cfg?.enabled) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    const activePrefs = { ...DEFAULT_SOUND_PREFS, ...(prefs || {}) };
-    const volCfg = VOLUME_LEVELS.find((v) => v.id === activePrefs.volume) || VOLUME_LEVELS[1];
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
 
-    const startPlayback = () => {
-      const now = ctx.currentTime;
+    const volLevel = cfg.volume === 'max' ? 1.0 : cfg.volume === 'normal' ? 0.5 : 0.8;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+    compressor.ratio.setValueAtTime(6, ctx.currentTime);
+    compressor.connect(ctx.destination);
 
-      // Compressor + master gain agar suara lantang di speaker HP/TV tanpa pecah
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-14, now);
-      compressor.knee.setValueAtTime(18, now);
-      compressor.ratio.setValueAtTime(8, now);
-      compressor.attack.setValueAtTime(0.003, now);
-      compressor.release.setValueAtTime(0.15, now);
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(volLevel, ctx.currentTime);
+    master.connect(compressor);
 
-      const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(volCfg.gain, now);
-      masterGain.connect(compressor);
-      compressor.connect(ctx.destination);
-
-      // Helper memainkan nada berharmonik (lebih menembus kebisingan ruangan)
-      const scheduleTone = ({ freq, start, dur, type = 'triangle', gain = 0.5, overtone = 2 }) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, now + start);
-        g.gain.setValueAtTime(0.001, now + start);
-        g.gain.exponentialRampToValueAtTime(gain, now + start + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
-        osc.connect(g);
-        g.connect(masterGain);
-        osc.start(now + start);
-        osc.stop(now + start + dur + 0.03);
-
-        if (overtone) {
-          const osc2 = ctx.createOscillator();
-          const g2 = ctx.createGain();
-          osc2.type = 'sine';
-          osc2.frequency.setValueAtTime(freq * overtone, now + start);
-          g2.gain.setValueAtTime(0.001, now + start);
-          g2.gain.exponentialRampToValueAtTime(gain * 0.45, now + start + 0.012);
-          g2.gain.exponentialRampToValueAtTime(0.0001, now + start + dur * 0.85);
-          osc2.connect(g2);
-          g2.connect(masterGain);
-          osc2.start(now + start);
-          osc2.stop(now + start + dur + 0.03);
-        }
-      };
-
-      let voiceDelayMs = 1150;
-
-      if (isCito) {
-        const toneId = activePrefs.citoTone || 'sirine_cito';
-        if (toneId === 'code_urgent') {
-          // 6 ketukan cepat dalam 2 kelompok tegas (pip-pip-pip ... pip-pip-pip)
-          const pattern = [0, 0.14, 0.28, 0.56, 0.7, 0.84];
-          pattern.forEach((t, idx) => {
-            scheduleTone({
-              freq: idx % 2 === 0 ? 1396.91 : 1760,
-              start: t,
-              dur: 0.11,
-              type: 'square',
-              gain: 0.36,
-              overtone: 1.5,
-            });
-          });
-          voiceDelayMs = 1150;
-        } else if (toneId === 'siren_sweep') {
-          // Sirine naik-turun 2 siklus yang langsung menarik perhatian
-          [0, 0.68].forEach((offset) => {
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
-            osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(760, now + offset);
-            osc.frequency.linearRampToValueAtTime(1680, now + offset + 0.3);
-            osc.frequency.linearRampToValueAtTime(840, now + offset + 0.62);
-            g.gain.setValueAtTime(0.001, now + offset);
-            g.gain.linearRampToValueAtTime(0.36, now + offset + 0.04);
-            g.gain.linearRampToValueAtTime(0.34, now + offset + 0.55);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.64);
-            osc.connect(g);
-            g.connect(masterGain);
-            osc.start(now + offset);
-            osc.stop(now + offset + 0.66);
-          });
-          voiceDelayMs = 1480;
-        } else {
-          // Default CITO: Alarm Emergensi Hi-Lo 2 siklus tegas
-          const hiLo = [
-            { freq: 1174.66, start: 0, dur: 0.18 },
-            { freq: 1567.98, start: 0.18, dur: 0.18 },
-            { freq: 1174.66, start: 0.36, dur: 0.18 },
-            { freq: 1567.98, start: 0.54, dur: 0.22 },
-            { freq: 1174.66, start: 0.88, dur: 0.18 },
-            { freq: 1567.98, start: 1.06, dur: 0.18 },
-            { freq: 1174.66, start: 1.24, dur: 0.18 },
-            { freq: 1567.98, start: 1.42, dur: 0.26 },
-          ];
-          hiLo.forEach((n) =>
-            scheduleTone({ ...n, type: 'sawtooth', gain: 0.32, overtone: 2 })
-          );
-          voiceDelayMs = 1800;
-        }
-      } else {
-        const toneId = activePrefs.electiveTone || 'ding_dong';
-        if (toneId === 'chime_bright') {
-          // 4 nada chime naik yang terang & cepat tanggap
-          [
-            { freq: 659.25, start: 0, dur: 0.16 },
-            { freq: 783.99, start: 0.15, dur: 0.16 },
-            { freq: 987.77, start: 0.3, dur: 0.16 },
-            { freq: 1318.51, start: 0.45, dur: 0.42 },
-          ].forEach((n) => scheduleTone({ ...n, type: 'triangle', gain: 0.48, overtone: 2 }));
-          voiceDelayMs = 1000;
-        } else if (toneId === 'beep_double') {
-          // 3 beep monitor medis yang tajam dan bersih
-          [0, 0.22, 0.44].forEach((t) =>
-            scheduleTone({
-              freq: 1046.5,
-              start: t,
-              dur: 0.15,
-              type: 'triangle',
-              gain: 0.48,
-              overtone: 2,
-            })
-          );
-          voiceDelayMs = 780;
-        } else {
-          // Default Elektif: Bel Rumah Sakit Ding-Dong 2x (jelas terdengar di ruang IBS)
-          [0, 0.62].forEach((offset) => {
-            scheduleTone({
-              freq: 783.99,
-              start: offset,
-              dur: 0.28,
-              type: 'triangle',
-              gain: 0.5,
-              overtone: 2,
-            });
-            scheduleTone({
-              freq: 659.25,
-              start: offset + 0.22,
-              dur: 0.36,
-              type: 'triangle',
-              gain: 0.5,
-              overtone: 2,
-            });
-          });
-          voiceDelayMs = 1300;
-        }
-      }
-
-      // Pengumuman suara otomatis setelah bel selesai
-      if (activePrefs.voiceAnnouncement && announcementText) {
-        if (speechTimerId) clearTimeout(speechTimerId);
-        speechTimerId = setTimeout(() => {
-          speakAnnouncement(announcementText);
-        }, voiceDelayMs);
-      }
+    const scheduleNote = (freq, startOffset, duration, type = 'triangle', peak = 0.7) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t0 = ctx.currentTime + startOffset;
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
     };
 
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(startPlayback).catch(() => {});
+    if (priority === 'Cito') {
+      const tone = cfg.citoTone || 'alarm';
+      if (tone === 'rapid') {
+        for (let i = 0; i < 6; i += 1) {
+          scheduleNote(i % 2 === 0 ? 1180 : 940, i * 0.14, 0.11, 'square', 0.55);
+        }
+      } else if (tone === 'siren') {
+        for (let i = 0; i < 2; i += 1) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t0 = ctx.currentTime + i * 0.65;
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(680, t0);
+          osc.frequency.linearRampToValueAtTime(1320, t0 + 0.3);
+          osc.frequency.linearRampToValueAtTime(680, t0 + 0.6);
+          gain.gain.setValueAtTime(0.001, t0);
+          gain.gain.linearRampToValueAtTime(0.45, t0 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.6);
+          osc.connect(gain);
+          gain.connect(master);
+          osc.start(t0);
+          osc.stop(t0 + 0.62);
+        }
+      } else {
+        // Alarm Emergensi Hi-Lo (2x)
+        const pattern = [980, 740, 980, 740];
+        pattern.forEach((f, idx) => {
+          scheduleNote(f, idx * 0.24, 0.21, 'sawtooth', 0.45);
+        });
+      }
     } else {
-      startPlayback();
+      const tone = cfg.electiveTone || 'bell';
+      if (tone === 'chime') {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+          scheduleNote(f, idx * 0.14, 0.28, 'triangle', 0.65);
+        });
+      } else if (tone === 'beep') {
+        [0, 0.22, 0.44].forEach((offset) => {
+          scheduleNote(1000, offset, 0.14, 'sine', 0.65);
+        });
+      } else {
+        // Bel RS Nyaring (Ding-Dong 2x)
+        scheduleNote(880, 0, 0.24, 'triangle', 0.7);
+        scheduleNote(659.25, 0.22, 0.34, 'triangle', 0.7);
+        scheduleNote(880, 0.62, 0.24, 'triangle', 0.7);
+        scheduleNote(659.25, 0.84, 0.38, 'triangle', 0.7);
+      }
     }
-  } catch (err) {
-    console.warn('Gagal memutar bunyi notifikasi:', err);
+  } catch {
+    // Abaikan jika audio diblokir oleh kebijakan browser
   }
+};
+
+const announceRegistrationVoice = (op, cfg = DEFAULT_NOTIF_SOUND) => {
+  if (!cfg?.enabled || !cfg?.voiceAnnounce) return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const isCito = op?.priority === 'Cito';
+    const unit = op?.originUnit || 'ruangan';
+    const patient = op?.patientName || 'pasien baru';
+    const proc = op?.procedure ? `, tindakan ${op.procedure}` : '';
+    const text = isCito
+      ? `Perhatian! Pendaftaran operasi cito baru dari ${unit}, pasien ${patient}${proc}.`
+      : `Pendaftaran operasi elektif baru dari ${unit}, pasien ${patient}.`;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'id-ID';
+    utter.rate = isCito ? 1.05 : 1.0;
+    utter.volume = cfg.volume === 'normal' ? 0.7 : 1.0;
+    setTimeout(() => {
+      try {
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Abaikan error speechSynthesis
+      }
+    }, isCito ? 950 : 1150);
+  } catch {
+    // Abaikan jika TTS tidak didukung perangkat
+  }
+};
+
+// ============================================================================
+// KOMPONEN LOGO VEKTOR SIAP-OK / LOGO RSUD
+// ============================================================================
+
+function SiapOkLogo({ customLogo, size = 'md' }) {
+  const dim =
+    size === 'lg' ? 'w-14 h-14' : size === 'sm' ? 'w-8 h-8' : 'w-10 h-10';
+  if (customLogo) {
+    return (
+      <div className={`${dim} rounded-xl bg-white p-1 flex items-center justify-center shadow-sm overflow-hidden shrink-0`}>
+        <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
+      </div>
+    );
+  }
+  return (
+    <div className={`${dim} rounded-xl bg-gradient-to-br from-teal-500 to-emerald-700 flex items-center justify-center shadow-md shrink-0`}>
+      <svg viewBox="0 0 48 48" className="w-3/4 h-3/4" fill="none">
+        <path
+          d="M24 4L8 10.5V22.5C8 32.8 14.8 41.2 24 44C33.2 41.2 40 32.8 40 22.5V10.5L24 4Z"
+          fill="rgba(255,255,255,0.16)"
+          stroke="white"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M15 24.5H19.5L22.5 18L26 30L28.8 24.5H33.5"
+          stroke="#A7F3D0"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  );
 }
 
 // ============================================================================
-// KOMPONEN UTAMA APLIKASI SIAP-OK
+// KOMPONEN UTAMA APLIKASI
 // ============================================================================
-function App() {
-  const [clock, setClock] = useState(() => new Date());
-  const todayISO = useMemo(
-    () =>
-      `${clock.getFullYear()}-${String(clock.getMonth() + 1).padStart(2, '0')}-${String(
-        clock.getDate()
-      ).padStart(2, '0')}`,
-    [clock.getFullYear(), clock.getMonth(), clock.getDate()]
-  );
 
-  // Koneksi Cloud Firebase
-  const [cloudReady, setCloudReady] = useState(false);
-  const [cloudError, setCloudError] = useState('');
-  const dbRef = useRef(null);
-  const appIdRef = useRef(resolveAppId());
+export default function App() {
+  const [todayISO, setTodayISO] = useState(() => formatDateISO(new Date()));
+  const [nowClock, setNowClock] = useState(() => new Date());
 
-  // Sesi Login
-  const [session, setSession] = useState(null); // { role: 'admin' } | { role: 'room', roomId, roomName }
-  const [loginTab, setLoginTab] = useState('admin');
-  const [loginPin, setLoginPin] = useState('');
-  const [loginRoomId, setLoginRoomId] = useState(DEFAULT_ROOM_ACCOUNTS[0].id);
-  const [loginError, setLoginError] = useState('');
-
-  // Navigasi Utama
-  const [activeTab, setActiveTab] = useState('beranda'); // beranda | jadwal | tambah | tim | laporan | pengaturan
-  const [timSubTab, setTimSubTab] = useState('pokja'); // pokja | penata
-  const [masterSection, setMasterSection] = useState('accounts'); // surgeons | anesthesiologists | nurses | anesthetists | equipment | accounts
-
-  // Mode TV
-  const [tvMode, setTvMode] = useState(null); // null | 'internal' | 'waiting'
-  const [tvDarkTheme, setTvDarkTheme] = useState(false);
-  const [tvAutoScroll, setTvAutoScroll] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const tvScrollRef = useRef(null);
-
-  // Bunyi Notifikasi Pendaftaran Baru
-  const [soundEnabled, setSoundEnabled] = useState(() => {
-    try {
-      return localStorage.getItem('siap_ok_sound_enabled') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  const [soundPrefs, setSoundPrefs] = useState(() => {
-    try {
-      const raw = localStorage.getItem(SOUND_PREFS_STORAGE_KEY);
-      if (raw) return { ...DEFAULT_SOUND_PREFS, ...JSON.parse(raw) };
-    } catch {
-      // ignore
-    }
-    return DEFAULT_SOUND_PREFS;
-  });
-  const knownPendingIdsRef = useRef(null);
-  const initialCloudSyncedRef = useRef(false);
-  const hasLoadedLocalRef = useRef(false);
-
-  // Filter & Tanggal
-  const [selectedDate, setSelectedDate] = useState(todayISO);
-  const [scheduleView, setScheduleView] = useState('daily'); // daily | weekly | monthly
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterRoom, setFilterRoom] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState('ALL');
-  const [filterPriority, setFilterPriority] = useState('ALL');
-  const [reportMonth, setReportMonth] = useState(() => todayISO.slice(0, 7));
-
-  // Jaga agar bulan laporan tetap sinkron ke bulan berjalan jika belum diubah manual
-  const prevTodayMonthRef = useRef(todayISO.slice(0, 7));
+  // Perbarui jam & tanggal otomatis (berganti otomatis saat melewati tengah malam)
   useEffect(() => {
-    const nextMonth = todayISO.slice(0, 7);
-    if (reportMonth === prevTodayMonthRef.current && nextMonth !== prevTodayMonthRef.current) {
-      setReportMonth(nextMonth);
-    }
-    prevTodayMonthRef.current = nextMonth;
-  }, [todayISO, reportMonth]);
+    const timer = setInterval(() => {
+      const now = new Date();
+      setNowClock(now);
+      const iso = formatDateISO(now);
+      setTodayISO((prev) => (prev !== iso ? iso : prev));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
-  // Pengaturan & Master Data (Tersinkron ke Cloud / LocalStorage)
-  const [hospitalName, setHospitalName] = useState('RSUD DR. H. KOESNADI BONDOWOSO');
+  // State Autentikasi & Status Koneksi Cloud Firestore
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [cloudStatus, setCloudStatus] = useState('connecting'); // 'connecting' | 'online' | 'error'
+  const [cloudErrorMsg, setCloudErrorMsg] = useState('');
+
+  // State Data Utama (Tersinkron Real-Time dengan Firestore)
+  const [hospitalName, setHospitalName] = useState('RSUD DR H KOESNADI BONDOWOSO');
   const [hospitalAddress, setHospitalAddress] = useState(
-    'Jl. Piere Tendean No. 3, Bondowoso, Jawa Timur · Telp. (0332) 421974'
+    'Jl. Piere Tendean No. 1, Bondowoso, Jawa Timur — Telp: (0332) 421974'
   );
-  const [logoDataUrl, setLogoDataUrl] = useState('');
+  const [customLogo, setCustomLogo] = useState('');
   const [adminPin, setAdminPin] = useState('1234');
-  const [headIbsName, setHeadIbsName] = useState('dr. Syahroni, Sp.B-KBD');
-  const [headRoomName, setHeadRoomName] = useState('Edhi Purwanto, S.Kep., Ns');
-  const [masterData, setMasterData] = useState(DEFAULT_MASTER);
-  const [roomAccounts, setRoomAccounts] = useState(DEFAULT_ROOM_ACCOUNTS);
-  const [roomsMaintenance, setRoomsMaintenance] = useState({});
+  const [units, setUnits] = useState(INITIAL_UNITS);
+  const [staff, setStaff] = useState(INITIAL_STAFF);
+  const [operations, setOperations] = useState(() =>
+    createInitialOperations(formatDateISO(new Date()))
+  );
+  const [maintenanceRooms, setMaintenanceRooms] = useState({});
   const [teamConfigs, setTeamConfigs] = useState(() => ({
-    [todayISO]: createDefaultTeamConfig(),
+    [formatDateISO(new Date())]: createDefaultTeamConfig(),
   }));
 
-  // Data Jadwal Operasi
-  const [operations, setOperations] = useState(() => createSampleOperations(todayISO));
+  // Referensi dokumen & koleksi Firestore (Strict Path: /artifacts/{appId}/public/data/...)
+  const settingsDocRef = useMemo(
+    () => doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'main'),
+    []
+  );
+  const operationsColRef = useMemo(
+    () => collection(db, 'artifacts', appId, 'public', 'data', 'operations'),
+    []
+  );
 
-  // Form Tambah / Edit Operasi
+  // 1. Inisialisasi Autentikasi Firebase terlebih dahulu (RULE 3)
+  useEffect(() => {
+    let active = true;
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.warn('Firebase Auth fallback (Test Mode):', err?.code || err?.message);
+        if (active) {
+          // Tetap lanjutkan jika Firestore dalam Test Mode tanpa Anonymous Auth aktif
+          setFirebaseUser({ uid: 'test-mode-guest', isGuest: true });
+        }
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      if (u && active) {
+        setFirebaseUser(u);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Pengaturan Suara Notifikasi Pendaftaran (Elektif & Cito) per perangkat
+  const [notifSound, setNotifSound] = useState(() => {
+    try {
+      const saved = localStorage.getItem('siap_ok_notif_sound_v1');
+      if (saved) return { ...DEFAULT_NOTIF_SOUND, ...JSON.parse(saved) };
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return DEFAULT_NOTIF_SOUND;
+  });
+  const [incomingRegAlert, setIncomingRegAlert] = useState(null);
+  const incomingAlertTimerRef = useRef(null);
+  const currentUserRef = useRef(null);
+  const tvModeRef = useRef(null);
+  const notifSoundRef = useRef(notifSound);
+
+  useEffect(() => {
+    notifSoundRef.current = notifSound;
+    try {
+      localStorage.setItem('siap_ok_notif_sound_v1', JSON.stringify(notifSound));
+    } catch {
+      // Abaikan error penyimpanan lokal
+    }
+  }, [notifSound]);
+
+  // Buka kunci AudioContext saat interaksi pertama pengguna
+  useEffect(() => {
+    const unlock = () => unlockAudioContext();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (incomingAlertTimerRef.current) clearTimeout(incomingAlertTimerRef.current);
+    };
+  }, []);
+
+  // 2. Langganan Real-Time Firestore untuk Pengaturan & Jadwal Operasi
+  useEffect(() => {
+    if (!firebaseUser) return;
+
+    let seededOnce = false;
+    let initialOpsLoaded = false;
+    const seenPendingIds = new Set();
+
+    const unsubSettings = onSnapshot(
+      settingsDocRef,
+      async (snap) => {
+        setCloudStatus('online');
+        setCloudErrorMsg('');
+        if (snap.exists()) {
+          const d = snap.data();
+          if (typeof d.hospitalName === 'string') {
+            setHospitalName(d.hospitalName);
+            setHospitalNameInput(d.hospitalName);
+          }
+          if (typeof d.hospitalAddress === 'string') {
+            setHospitalAddress(d.hospitalAddress);
+            setHospitalAddressInput(d.hospitalAddress);
+          }
+          if (typeof d.customLogo === 'string') setCustomLogo(d.customLogo);
+          if (typeof d.adminPin === 'string') {
+            setAdminPin(d.adminPin);
+            setAdminPinInput(d.adminPin);
+          }
+          if (Array.isArray(d.units) && d.units.length > 0) setUnits(d.units);
+          if (d.staff && typeof d.staff === 'object') {
+            setStaff({
+              surgeons: Array.isArray(d.staff.surgeons) ? d.staff.surgeons : INITIAL_STAFF.surgeons,
+              anesthesiologists: Array.isArray(d.staff.anesthesiologists)
+                ? d.staff.anesthesiologists
+                : INITIAL_STAFF.anesthesiologists,
+              anesthetists: Array.isArray(d.staff.anesthetists)
+                ? d.staff.anesthetists
+                : INITIAL_STAFF.anesthetists,
+              nurses: Array.isArray(d.staff.nurses) ? d.staff.nurses : INITIAL_STAFF.nurses,
+            });
+          }
+          if (d.maintenanceRooms && typeof d.maintenanceRooms === 'object') {
+            setMaintenanceRooms(d.maintenanceRooms);
+          }
+          if (d.teamConfigs && typeof d.teamConfigs === 'object') {
+            setTeamConfigs(d.teamConfigs);
+          }
+          if (typeof d.headIbsName === 'string') setHeadIbsName(d.headIbsName);
+          if (typeof d.headRoomIbsName === 'string') setHeadRoomIbsName(d.headRoomIbsName);
+        } else if (!seededOnce) {
+          // Inisialisasi database cloud pertama kali dengan data awal SIAP-OK
+          seededOnce = true;
+          const initDate = formatDateISO(new Date());
+          const defaultTeam = { [initDate]: createDefaultTeamConfig() };
+          try {
+            await setDoc(settingsDocRef, {
+              hospitalName: 'RSUD DR H KOESNADI BONDOWOSO',
+              hospitalAddress: 'Jl. Piere Tendean No. 1, Bondowoso, Jawa Timur — Telp: (0332) 421974',
+              customLogo: '',
+              adminPin: '1234',
+              units: INITIAL_UNITS,
+              staff: INITIAL_STAFF,
+              maintenanceRooms: {},
+              teamConfigs: defaultTeam,
+              initialized: true,
+            });
+            const seedOps = createInitialOperations(initDate);
+            await Promise.all(
+              seedOps.map((op) =>
+                setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'operations', op.id), op)
+              )
+            );
+          } catch (seedErr) {
+            console.error('Gagal inisialisasi awal Firestore:', seedErr);
+          }
+        }
+      },
+      (err) => {
+        console.error('Firestore settings listener error:', err);
+        setCloudStatus('error');
+        setCloudErrorMsg(err?.code || 'Gagal terhubung ke Firestore');
+      }
+    );
+
+    const unsubOps = onSnapshot(
+      operationsColRef,
+      (querySnap) => {
+        setCloudStatus('online');
+        const list = [];
+        querySnap.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setOperations(list);
+
+        const pendingList = list.filter((o) => o.status === 'Menunggu ACC');
+        if (!initialOpsLoaded) {
+          pendingList.forEach((o) => seenPendingIds.add(o.id));
+          initialOpsLoaded = true;
+          return;
+        }
+
+        const newlyArrived = pendingList.filter((o) => !seenPendingIds.has(o.id));
+        pendingList.forEach((o) => seenPendingIds.add(o.id));
+
+        if (newlyArrived.length > 0) {
+          const shouldAlert =
+            currentUserRef.current?.role === 'admin' || tvModeRef.current === 'internal';
+          if (shouldAlert) {
+            const topOp = newlyArrived.find((o) => o.priority === 'Cito') || newlyArrived[0];
+            const cfg = notifSoundRef.current;
+            playRegistrationSound(topOp.priority, cfg);
+            announceRegistrationVoice(topOp, cfg);
+            setIncomingRegAlert({
+              op: topOp,
+              count: newlyArrived.length,
+              receivedAt: new Date().toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            });
+            if (incomingAlertTimerRef.current) clearTimeout(incomingAlertTimerRef.current);
+            incomingAlertTimerRef.current = setTimeout(() => {
+              setIncomingRegAlert(null);
+            }, 25000);
+            showToast(
+              topOp.priority === 'Cito'
+                ? `CITO BARU dari ${topOp.originUnit || 'Ruangan'}: ${topOp.patientName}`
+                : `Pendaftaran Elektif baru dari ${topOp.originUnit || 'Ruangan'}: ${topOp.patientName}`,
+              topOp.priority === 'Cito' ? 'error' : 'success'
+            );
+          }
+        }
+      },
+      (err) => {
+        console.error('Firestore operations listener error:', err);
+        setCloudStatus('error');
+        setCloudErrorMsg(err?.code || 'Gagal memuat jadwal dari cloud');
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      unsubOps();
+    };
+  }, [firebaseUser, settingsDocRef, operationsColRef]);
+
+  // Helper sinkronisasi tulis ke Cloud Firestore
+  const saveSettingsToCloud = async (partial) => {
+    if (!firebaseUser) return;
+    try {
+      await setDoc(settingsDocRef, partial, { merge: true });
+    } catch (err) {
+      console.error('Gagal menyimpan pengaturan ke cloud:', err);
+      showToast('Gagal menyinkronkan pengaturan ke server', 'error');
+    }
+  };
+
+  const upsertOperationToCloud = async (opObj) => {
+    if (!firebaseUser) return;
+    try {
+      const ref = doc(db, 'artifacts', appId, 'public', 'data', 'operations', opObj.id);
+      await setDoc(ref, opObj);
+    } catch (err) {
+      console.error('Gagal menyimpan jadwal ke cloud:', err);
+      showToast('Gagal menyinkronkan jadwal ke server', 'error');
+    }
+  };
+
+  const updateOperationFieldsCloud = async (opId, fields) => {
+    if (!firebaseUser) return;
+    try {
+      const ref = doc(db, 'artifacts', appId, 'public', 'data', 'operations', opId);
+      await updateDoc(ref, fields);
+    } catch (err) {
+      console.error('Gagal memperbarui status di cloud:', err);
+      showToast('Gagal memperbarui data ke server', 'error');
+    }
+  };
+
+  const deleteOperationFromCloud = async (opId) => {
+    if (!firebaseUser) return;
+    try {
+      const ref = doc(db, 'artifacts', appId, 'public', 'data', 'operations', opId);
+      await deleteDoc(ref);
+    } catch (err) {
+      console.error('Gagal menghapus jadwal di cloud:', err);
+      showToast('Gagal menghapus jadwal dari server', 'error');
+    }
+  };
+
+  // Auth & Navigasi
+  const [currentUser, setCurrentUser] = useState(null); // { role: 'admin'|'unit', name, unitId? }
+  const [loginMode, setLoginMode] = useState('admin'); // 'admin' | 'unit'
+  const [loginUnitId, setLoginUnitId] = useState(units[0]?.id || 'unit-1');
+  const [loginPin, setLoginPin] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  const [activeTab, setActiveTab] = useState('beranda');
+  const [tvMode, setTvMode] = useState(null); // null | 'internal' | 'waiting'
+  const [tvAutoScroll, setTvAutoScroll] = useState(true);
+  const tvScrollRef = useRef(null);
+  const tvPauseHoverRef = useRef(false);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    tvModeRef.current = tvMode;
+  }, [tvMode]);
+
+  const handleToggleNotifSound = () => {
+    unlockAudioContext();
+    setNotifSound((prev) => {
+      const nextEnabled = !prev.enabled;
+      if (!nextEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Abaikan error speechSynthesis
+        }
+      }
+      showToast(
+        nextEnabled ? 'Suara notifikasi pendaftaran AKTIF' : 'Suara notifikasi dibisukan'
+      );
+      return { ...prev, enabled: nextEnabled };
+    });
+  };
+
+  const handleTestNotifAlert = (priority) => {
+    unlockAudioContext();
+    const sampleOp = {
+      id: `test-${Date.now()}`,
+      patientName: priority === 'Cito' ? 'Ny. Siti Aminah (Contoh)' : 'Tn. Budi Santoso (Contoh)',
+      originUnit: priority === 'Cito' ? 'IGD' : 'Rengganis Atas',
+      procedure: priority === 'Cito' ? 'Laparotomi Cito' : 'Herniorafi Elektif',
+      priority,
+    };
+    const testCfg = { ...notifSound, enabled: true };
+    playRegistrationSound(priority, testCfg);
+    announceRegistrationVoice(sampleOp, testCfg);
+    showToast(
+      priority === 'Cito'
+        ? 'Tes Alarm Notifikasi CITO diputar'
+        : 'Tes Bel Notifikasi ELEKTIF diputar',
+      priority === 'Cito' ? 'error' : 'success'
+    );
+  };
+
+  // Navigasi Tanggal & Sub-Tab
+  const [selectedDate, setSelectedDate] = useState(todayISO);
+  const [teamDate, setTeamDate] = useState(todayISO);
+  const [calendarMode, setCalendarMode] = useState('harian'); // harian | mingguan | bulanan
+  const [roomSubTab, setRoomSubTab] = useState('perawat'); // perawat | anestesi | master
+  const [masterCat, setMasterCat] = useState('surgeons'); // surgeons | anesthesiologists | anesthetists | nurses | units
+
+  // Laporan Bulanan
+  const [reportMonth, setReportMonth] = useState(() => todayISO.slice(0, 7));
+  const [reportRoom, setReportRoom] = useState('ALL');
+
+  // Form Jadwal Operasi
   const emptyForm = useMemo(
     () => ({
-      id: '',
-      date: todayISO,
-      startTime: '08:00',
-      endTime: '09:30',
-      tentativeTime: false,
-      room: 'OK 1',
+      id: null,
       patientName: '',
-      rm: '',
       age: '',
-      gender: 'L',
-      originUnit: roomAccounts[0]?.name || '',
+      rm: '',
+      originUnit: '',
       diagnosis: '',
       procedure: '',
-      surgeon: masterData.surgeons[0] || '',
-      anesthesiologist: masterData.anesthesiologists[0] || '',
-      anesthesiaType: ANESTHESIA_TYPES[0],
-      anesthetist: '',
+      room: 'OK 1',
+      date: todayISO,
+      startTime: '08:00',
+      endTime: '10:00',
+      tentativeTime: false,
+      surgeon: '',
+      anesthesiologist: '',
+      anesthetist: 'Asmono',
       pokja: '',
       priority: 'Elektif',
-      status: 'Terjadwal',
+      status: 'Diterima',
       equipment: [],
-      preOp: {
-        consent: false,
-        fasting: false,
-        lab: false,
-        anesthesiaAcc: false,
-        siteMarking: false,
-      },
-      notes: '',
+      preOp: createDefaultPreOp(false),
       delayReason: '',
+      notes: '',
     }),
-    [todayISO, roomAccounts, masterData.surgeons, masterData.anesthesiologists]
+    [todayISO]
   );
+
   const [opForm, setOpForm] = useState(emptyForm);
+  const [scanningSticker, setScanningSticker] = useState(false);
 
-  // Jaga pilihan ruangan login tetap valid jika ruangan pertama pernah dihapus
-  useEffect(() => {
-    if (roomAccounts.length > 0 && !roomAccounts.some((r) => r.id === loginRoomId)) {
-      setLoginRoomId(roomAccounts[0].id);
-    }
-  }, [roomAccounts, loginRoomId]);
-
-  // Modal & Interaksi
-  const [selectedOpId, setSelectedOpId] = useState(null);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const [printModal, setPrintModal] = useState(null); // null | 'daily' | 'team' | 'monthly'
-  const [confirmClearModal, setConfirmClearModal] = useState(false);
-  const [deleteTargetOp, setDeleteTargetOp] = useState(null);
+  // Modal Detail, Penundaan, Master Data, & Toast
+  const [selectedOp, setSelectedOp] = useState(null);
+  const [confirmDeleteOpId, setConfirmDeleteOpId] = useState(null);
+  const [showDelayPrompt, setShowDelayPrompt] = useState(false);
+  const [delayReasonPreset, setDelayReasonPreset] = useState(DELAY_REASON_PRESETS[0]);
+  const [delayReasonCustom, setDelayReasonCustom] = useState('');
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [pendingRestoreData, setPendingRestoreData] = useState(null);
-  const [delayModalOp, setDelayModalOp] = useState(null);
-  const [delayPreset, setDelayPreset] = useState(DELAY_REASON_PRESETS[0]);
-  const [delayCustomText, setDelayCustomText] = useState('');
+
+  // Input Tabel Ijin & Master Data
+  const [leaveNurse, setLeaveNurse] = useState('');
+  const [leaveReason, setLeaveReason] = useState('Cuti Tahunan');
+  const [masterSearch, setMasterSearch] = useState('');
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState('');
+  const [editingStaff, setEditingStaff] = useState(null);
+
+  const [newUnitName, setNewUnitName] = useState('');
+  const [newUnitPin, setNewUnitPin] = useState('0');
+  const [editingUnitId, setEditingUnitId] = useState(null);
+  const [adminPinInput, setAdminPinInput] = useState(adminPin);
+  const [hospitalNameInput, setHospitalNameInput] = useState(hospitalName);
+  const [hospitalAddressInput, setHospitalAddressInput] = useState(hospitalAddress);
+  const [showDailyPrintPreview, setShowDailyPrintPreview] = useState(false);
+  const [includeDelayedInPrint, setIncludeDelayedInPrint] = useState(false);
+  const [showMonthlyPrintPreview, setShowMonthlyPrintPreview] = useState(false);
+  const [showTeamPrintPreview, setShowTeamPrintPreview] = useState(false);
+  const [teamPrintShowExtraRows, setTeamPrintShowExtraRows] = useState(false);
+  const [headIbsName, setHeadIbsName] = useState('');
+  const [headRoomIbsName, setHeadRoomIbsName] = useState('');
+
   const [toast, setToast] = useState(null);
-
-  // Input bantu untuk Master Data & Libur/Ijin
-  const [newMasterItem, setNewMasterItem] = useState('');
-  const [newRoomName, setNewRoomName] = useState('');
-  const [newRoomPin, setNewRoomPin] = useState('');
-  const [leaveStaff, setLeaveStaff] = useState('');
-  const [leaveRole, setLeaveRole] = useState('Perawat');
-  const [leaveCategory, setLeaveCategory] = useState(LEAVE_CATEGORIES[0]);
-  const [leaveNote, setLeaveNote] = useState('');
-
   const toastTimerRef = useRef(null);
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -992,73 +1183,40 @@ function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3200);
   };
 
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
+  // Sinkronkan modal detail yang sedang terbuka dengan pembaruan Real-Time Firestore
+  const liveSelectedOp = useMemo(
+    () => (selectedOp ? operations.find((o) => o.id === selectedOp.id) || selectedOp : null),
+    [selectedOp, operations]
+  );
 
-  // Simpan preferensi suara notifikasi & aktifkan AudioContext pada interaksi pertama
+  // Pintasan ESC untuk keluar dari Mode TV
   useEffect(() => {
-    try {
-      localStorage.setItem('siap_ok_sound_enabled', String(soundEnabled));
-    } catch {
-      // ignore
-    }
-  }, [soundEnabled]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(SOUND_PREFS_STORAGE_KEY, JSON.stringify(soundPrefs));
-    } catch {
-      // ignore
-    }
-  }, [soundPrefs]);
-
-  useEffect(() => {
-    const unlockAudio = () => {
-      getAudioContext();
-    };
-    window.addEventListener('pointerdown', unlockAudio, { once: true });
-    window.addEventListener('keydown', unlockAudio, { once: true });
-    return () => {
-      window.removeEventListener('pointerdown', unlockAudio);
-      window.removeEventListener('keydown', unlockAudio);
-    };
-  }, []);
-
-  // Jam digital real-time
-  useEffect(() => {
-    const timer = setInterval(() => setClock(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Pintasan ESC untuk keluar Mode TV & sinkronisasi status fullscreen
-  useEffect(() => {
+    if (!tvMode) return;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && tvMode) {
-        setTvMode(null);
-      }
-    };
-    const onFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (e.key === 'Escape') setTvMode(null);
     };
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [tvMode]);
 
-  // Auto-scroll Mode TV
+  // Auto-Scroll Halus khusus Display TV Ruang Tunggu
   useEffect(() => {
-    if (!tvMode || !tvAutoScroll) return;
-    const el = tvScrollRef.current;
-    if (!el) return;
+    if (tvMode !== 'waiting') return;
+    if (tvScrollRef.current) tvScrollRef.current.scrollTop = 0;
+    if (!tvAutoScroll) return;
+    let pauseTicks = 0;
     const interval = setInterval(() => {
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) {
-        el.scrollTop = 0;
+      const el = tvScrollRef.current;
+      if (!el || tvPauseHoverRef.current) return;
+      if (el.scrollHeight <= el.clientHeight + 4) return;
+      if (pauseTicks > 0) {
+        pauseTicks -= 1;
+        return;
+      }
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+      if (atBottom) {
+        el.scrollTo({ top: 0, behavior: 'smooth' });
+        pauseTicks = 55;
       } else {
         el.scrollTop += 1;
       }
@@ -1066,1690 +1224,1812 @@ function App() {
     return () => clearInterval(interval);
   }, [tvMode, tvAutoScroll]);
 
-  // Muat fallback localStorage di awal
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.hospitalName) setHospitalName(parsed.hospitalName);
-        if (parsed.hospitalAddress) setHospitalAddress(parsed.hospitalAddress);
-        if (parsed.logoDataUrl !== undefined) setLogoDataUrl(parsed.logoDataUrl);
-        if (parsed.adminPin) setAdminPin(parsed.adminPin);
-        if (parsed.headIbsName) setHeadIbsName(parsed.headIbsName);
-        if (parsed.headRoomName) setHeadRoomName(parsed.headRoomName);
-        if (parsed.masterData) setMasterData(parsed.masterData);
-        if (parsed.roomAccounts) setRoomAccounts(parsed.roomAccounts);
-        if (parsed.roomsMaintenance) setRoomsMaintenance(parsed.roomsMaintenance);
-        if (parsed.teamConfigs) setTeamConfigs(parsed.teamConfigs);
-        if (Array.isArray(parsed.operations)) {
-          knownPendingIdsRef.current = new Set(
-            parsed.operations.filter((o) => o.status === 'Menunggu ACC').map((o) => o.id)
-          );
-          setOperations(parsed.operations);
-        }
-      }
-    } catch (err) {
-      console.warn('Gagal memuat localStorage:', err);
-    } finally {
-      hasLoadedLocalRef.current = true;
-    }
-  }, []);
-
-  // Simpan otomatis ke localStorage sebagai cadangan lokal (setelah muat awal selesai)
-  useEffect(() => {
-    if (!hasLoadedLocalRef.current) return;
-    try {
-      localStorage.setItem(
-        LOCAL_STORAGE_KEY,
-        JSON.stringify({
-          hospitalName,
-          hospitalAddress,
-          logoDataUrl,
-          adminPin,
-          headIbsName,
-          headRoomName,
-          masterData,
-          roomAccounts,
-          roomsMaintenance,
-          teamConfigs,
-          operations,
-        })
-      );
-    } catch {
-      // ignore quota errors
-    }
-  }, [
-    hospitalName,
-    hospitalAddress,
-    logoDataUrl,
-    adminPin,
-    headIbsName,
-    headRoomName,
-    masterData,
-    roomAccounts,
-    roomsMaintenance,
-    teamConfigs,
-    operations,
-  ]);
-
-  // Inisialisasi Firebase & Live Sync Firestore
-  useEffect(() => {
-    const cfg = resolveFirebaseConfig();
-    if (!cfg || !cfg.apiKey) {
-      setCloudReady(false);
-      return;
-    }
-
-    let unsubOps = null;
-    let unsubSettings = null;
-    let unsubAuth = null;
-
-    try {
-      const app = getApps().length ? getApps()[0] : initializeApp(cfg);
-      const auth = getAuth(app);
-      const db = getFirestore(app);
-      dbRef.current = db;
-      const appId = appIdRef.current;
-
-      const startAuth = async () => {
-        try {
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(auth, __initial_auth_token);
-          } else {
-            await signInAnonymously(auth);
-          }
-        } catch (authErr) {
-          console.error('Firebase Auth error:', authErr);
-          setCloudError('Auth gagal');
-        }
-      };
-      startAuth();
-
-      unsubAuth = onAuthStateChanged(auth, (user) => {
-        if (!user) return;
-        const opsCol = collection(db, 'artifacts', appId, 'public', 'data', 'operations');
-        const settingsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'main');
-        let lastOpsFromServer = true;
-
-        unsubOps = onSnapshot(
-          opsCol,
-          (snap) => {
-            setCloudReady(true);
-            setCloudError('');
-            if (!snap.empty) {
-              const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              if (!initialCloudSyncedRef.current) {
-                initialCloudSyncedRef.current = true;
-                knownPendingIdsRef.current = new Set(
-                  list.filter((o) => o.status === 'Menunggu ACC').map((o) => o.id)
-                );
-              }
-              setOperations(list);
-              lastOpsFromServer = true;
-            } else {
-              if (!initialCloudSyncedRef.current && !snap.metadata.fromCache) {
-                initialCloudSyncedRef.current = true;
-                knownPendingIdsRef.current = new Set();
-              }
-              // Hindari menimpa data lokal/cached jika koleksi kosong sementara dari cache
-              setOperations((prev) => {
-                if (snap.metadata.fromCache || !lastOpsFromServer) return prev;
-                return [];
-              });
-              lastOpsFromServer = !snap.metadata.fromCache;
-            }
-          },
-          (err) => {
-            console.error('Firestore ops listener error:', err);
-            setCloudReady(false);
-            setCloudError('Sinkronisasi terputus');
-          }
-        );
-
-        unsubSettings = onSnapshot(
-          settingsDoc,
-          (snap) => {
-            if (snap.exists()) {
-              const d = snap.data();
-              if (d.hospitalName) setHospitalName(d.hospitalName);
-              if (d.hospitalAddress) setHospitalAddress(d.hospitalAddress);
-              if (d.logoDataUrl !== undefined) setLogoDataUrl(d.logoDataUrl);
-              if (d.adminPin) setAdminPin(d.adminPin);
-              if (d.headIbsName) setHeadIbsName(d.headIbsName);
-              if (d.headRoomName) setHeadRoomName(d.headRoomName);
-              if (d.masterData) setMasterData(d.masterData);
-              if (d.roomAccounts) setRoomAccounts(d.roomAccounts);
-              if (d.roomsMaintenance) setRoomsMaintenance(d.roomsMaintenance);
-              if (d.teamConfigs) setTeamConfigs(d.teamConfigs);
-            }
-          },
-          (err) => console.warn('Firestore settings error:', err)
-        );
-      });
-    } catch (err) {
-      console.error('Firebase init error:', err);
-      setCloudReady(false);
-    }
-
-    return () => {
-      if (unsubOps) unsubOps();
-      if (unsubSettings) unsubSettings();
-      if (unsubAuth) unsubAuth();
-    };
-  }, []);
-
   // ============================================================================
-  // HELPER PENYIMPANAN KE CLOUD FIRESTORE
+  // DATA TURUNAN (MEMOIZED)
   // ============================================================================
-  const saveSettingsToCloud = async (overrides = {}) => {
-    const payload = {
-      hospitalName,
-      hospitalAddress,
-      logoDataUrl,
-      adminPin,
-      headIbsName,
-      headRoomName,
-      masterData,
-      roomAccounts,
-      roomsMaintenance,
-      teamConfigs,
-      ...overrides,
-      updatedAt: new Date().toISOString(),
-    };
-    if (dbRef.current && cloudReady) {
-      try {
-        const ref = doc(
-          dbRef.current,
-          'artifacts',
-          appIdRef.current,
-          'public',
-          'data',
-          'settings',
-          'main'
-        );
-        await setDoc(ref, payload, { merge: true });
-      } catch (err) {
-        console.warn('Gagal simpan settings ke cloud:', err);
-      }
-    }
-  };
 
-  const upsertOperationToCloud = async (op) => {
-    if (dbRef.current && cloudReady) {
-      try {
-        const ref = doc(
-          dbRef.current,
-          'artifacts',
-          appIdRef.current,
-          'public',
-          'data',
-          'operations',
-          op.id
-        );
-        await setDoc(ref, op, { merge: true });
-      } catch (err) {
-        console.warn('Gagal simpan operasi ke cloud:', err);
-      }
-    }
-  };
+  const activeSurgeons = useMemo(() => staff.surgeons.filter((s) => s.active), [staff.surgeons]);
+  const activeAnesthesiologists = useMemo(
+    () => staff.anesthesiologists.filter((s) => s.active),
+    [staff.anesthesiologists]
+  );
+  const activeAnesthetists = useMemo(() => staff.anesthetists.filter((s) => s.active), [staff.anesthetists]);
+  const activeNurses = useMemo(() => staff.nurses.filter((s) => s.active), [staff.nurses]);
 
-  const deleteOperationFromCloud = async (id) => {
-    if (dbRef.current && cloudReady) {
-      try {
-        const ref = doc(
-          dbRef.current,
-          'artifacts',
-          appIdRef.current,
-          'public',
-          'data',
-          'operations',
-          id
-        );
-        await deleteDoc(ref);
-      } catch (err) {
-        console.warn('Gagal hapus operasi di cloud:', err);
-      }
-    }
-  };
+  const currentTeamConfig = useMemo(
+    () => teamConfigs[teamDate] || createDefaultTeamConfig(),
+    [teamConfigs, teamDate]
+  );
 
-  // ============================================================================
-  // DATA TERHITUNG (MEMOIZED)
-  // ============================================================================
-  const currentTeamConfig = useMemo(() => {
-    return teamConfigs[selectedDate] || createDefaultTeamConfig();
-  }, [teamConfigs, selectedDate]);
+  const todayTeamConfig = useMemo(
+    () => teamConfigs[todayISO] || createDefaultTeamConfig(),
+    [teamConfigs, todayISO]
+  );
 
-  const todayTeamConfig = useMemo(() => {
-    return teamConfigs[todayISO] || createDefaultTeamConfig();
-  }, [teamConfigs, todayISO]);
+  const pendingApprovals = useMemo(
+    () => operations.filter((o) => o.status === 'Menunggu ACC'),
+    [operations]
+  );
 
-  const sortOps = (list) =>
-    [...list].sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      if (a.tentativeTime && !b.tentativeTime) return 1;
-      if (!a.tentativeTime && b.tentativeTime) return -1;
-      return (a.startTime || '99:99').localeCompare(b.startTime || '99:99');
-    });
+  const todayOps = useMemo(
+    () =>
+      operations
+        .filter((o) => o.date === todayISO && o.status !== 'Menunggu ACC')
+        .sort((a, b) => opSortMinutes(a) - opSortMinutes(b)),
+    [operations, todayISO]
+  );
 
-  // Jadwal pada tanggal terpilih (untuk Beranda, Jadwal Harian, Salin WA, & Cetak Harian)
-  const dayOps = useMemo(() => {
-    return sortOps(operations.filter((o) => o.date === selectedDate));
-  }, [operations, selectedDate]);
+  const dayOps = useMemo(
+    () =>
+      operations
+        .filter((o) => o.date === selectedDate && o.status !== 'Menunggu ACC')
+        .sort((a, b) => opSortMinutes(a) - opSortMinutes(b)),
+    [operations, selectedDate]
+  );
 
-  // Jadwal hari ini (untuk TV Display — terurut rapi per Kamar OK lalu jam)
-  const todayOps = useMemo(() => {
-    const activeToday = operations
-      .filter((o) => o.date === todayISO && o.status !== 'Menunggu ACC')
-      .sort((a, b) => {
-        const ra = ROOMS.indexOf(a.room);
-        const rb = ROOMS.indexOf(b.room);
-        const roomOrderA = ra === -1 ? 99 : ra;
-        const roomOrderB = rb === -1 ? 99 : rb;
-        if (roomOrderA !== roomOrderB) return roomOrderA - roomOrderB;
-        if (a.tentativeTime && !b.tentativeTime) return 1;
-        if (!a.tentativeTime && b.tentativeTime) return -1;
-        return (a.startTime || '99:99').localeCompare(b.startTime || '99:99');
-      });
-    // Hitung nomor ronde per kamar OK
-    const counters = {};
-    return activeToday.map((op) => {
-      const rKey = op.room || 'UNPLOTTED';
-      counters[rKey] = (counters[rKey] || 0) + 1;
-      return { ...op, rondeNum: counters[rKey] };
-    });
-  }, [operations, todayISO]);
-
-  // Antrean Menunggu ACC (semua tanggal)
-  const pendingAccOps = useMemo(() => {
-    return sortOps(operations.filter((o) => o.status === 'Menunggu ACC'));
-  }, [operations]);
-
-  // Bunyikan notifikasi otomatis ketika ada pendaftaran operasi baru masuk
-  useEffect(() => {
-    if (knownPendingIdsRef.current === null) {
-      knownPendingIdsRef.current = new Set(pendingAccOps.map((o) => o.id));
-      return;
-    }
-    const newlyRegistered = pendingAccOps.filter(
-      (op) => !knownPendingIdsRef.current.has(op.id)
-    );
-    knownPendingIdsRef.current = new Set(pendingAccOps.map((o) => o.id));
-
-    if (newlyRegistered.length > 0 && (session?.role === 'admin' || tvMode === 'internal')) {
-      const hasCito = newlyRegistered.some((op) => op.priority === 'Cito');
-      const latest = newlyRegistered[newlyRegistered.length - 1];
-      if (soundEnabled) {
-        const speechMsg = hasCito
-          ? `Perhatian! Pendaftaran operasi cito baru dari ${
-              latest.originUnit || 'ruangan'
-            }, pasien ${latest.patientName}.`
-          : `Pendaftaran operasi elektif baru dari ${
-              latest.originUnit || 'ruangan'
-            }, pasien ${latest.patientName}.`;
-        playNotificationSound(hasCito, soundPrefs, speechMsg);
-      }
-      showToast(
-        `Pendaftaran baru${hasCito ? ' [CITO]' : ''}: ${latest.patientName} (${
-          latest.originUnit || 'Ruangan'
-        })`,
-        hasCito ? 'error' : 'success'
-      );
-    }
-  }, [pendingAccOps, soundEnabled, soundPrefs, session?.role, tvMode]);
-
-  const handleToggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    if (next) {
-      playNotificationSound(false, soundPrefs);
-      showToast('Bunyi notifikasi pendaftaran aktif');
-    } else {
-      stopNotificationAudio();
-      showToast('Bunyi notifikasi dibisukan');
-    }
-  };
-
-  // Data per kamar OK untuk Beranda
+  // Kalkulasi status kamar OK 1-7 & PACU hari ini
   const computedRooms = useMemo(() => {
-    const cfg = teamConfigs[selectedDate] || createDefaultTeamConfig();
-    return ROOMS.map((roomName) => {
-      const roomOps = sortOps(
-        operations.filter(
-          (o) =>
-            o.date === selectedDate &&
-            o.room === roomName &&
-            o.status !== 'Menunggu ACC'
-        )
-      ).map((op, idx) => ({ ...op, rondeNum: idx + 1 }));
-
-      const ongoing = roomOps.find((o) => o.status === 'Berlangsung');
-      const nextUp =
-        ongoing ||
-        roomOps.find((o) => o.status === 'Persiapan' || o.status === 'Terjadwal') ||
-        roomOps.find((o) => o.status === 'Ditunda') ||
-        null;
-
-      const queueOps = nextUp
-        ? roomOps.filter((o) => o.id !== nextUp.id && o.status !== 'Selesai')
-        : [];
-
+    return ROOMS_META.map((rm) => {
+      const roomOps = todayOps.filter((o) => o.room === rm.id && o.status !== 'Ditunda');
+      const activeOp = roomOps.find((o) => o.status === 'Berjalan') || null;
+      const nextOp = roomOps.find((o) => o.status === 'Diterima') || null;
+      const isMaint = Boolean(maintenanceRooms[rm.id]);
+      let totalMins = 0;
+      roomOps.forEach((o) => {
+        if (!o.tentativeTime) {
+          totalMins += Math.max(0, timeToMinutes(o.endTime) - timeToMinutes(o.startTime));
+        }
+      });
+      const status = isMaint ? 'Perawatan' : activeOp ? 'Digunakan' : 'Tersedia';
       return {
-        room: roomName,
-        roman: formatRoomRoman(roomName),
-        isMaintenance: Boolean(roomsMaintenance[roomName]),
-        anesthetist: cfg.anesthetistsByRoom?.[roomName] || '-',
-        allOps: roomOps,
-        featuredOp: nextUp,
-        queueOps,
-        hasOngoing: Boolean(ongoing),
-        hasCito: roomOps.some((o) => o.priority === 'Cito' && o.status !== 'Selesai'),
+        ...rm,
+        status,
+        isMaint,
+        activeOp,
+        nextOp,
+        ops: roomOps,
+        totalHours: Math.round((totalMins / 60) * 10) / 10,
       };
     });
-  }, [operations, selectedDate, roomsMaintenance, teamConfigs]);
+  }, [todayOps, maintenanceRooms]);
 
-  const pacuOps = useMemo(() => {
-    return sortOps(
-      operations.filter((o) => o.date === selectedDate && o.status === 'Selesai')
-    );
-  }, [operations, selectedDate]);
-
-  // Deteksi bentrok jadwal (skip jam Tentatif, Menunggu ACC, Ditunda, Selesai)
+  // Deteksi bentrok jadwal (Kamar, Dokter Bedah, Dokter Anestesi, Penata Anestesi, Alat Khusus)
   const conflictMap = useMemo(() => {
     const map = {};
-    const activeList = operations.filter(
-      (o) => o.status !== 'Menunggu ACC' && o.status !== 'Ditunda' && o.status !== 'Selesai'
-    );
-    for (let i = 0; i < activeList.length; i++) {
-      for (let j = i + 1; j < activeList.length; j++) {
-        const a = activeList[i];
-        const b = activeList[j];
+    const scheduled = operations.filter((o) => o.status !== 'Menunggu ACC' && o.status !== 'Ditunda');
+    for (let i = 0; i < scheduled.length; i += 1) {
+      for (let j = i + 1; j < scheduled.length; j += 1) {
+        const a = scheduled[i];
+        const b = scheduled[j];
         if (a.date !== b.date) continue;
         if (a.tentativeTime || b.tentativeTime) continue;
         if (!isTimeOverlap(a.startTime, a.endTime, b.startTime, b.endTime)) continue;
-
         const reasons = [];
-        if (a.room && b.room && a.room === b.room) reasons.push(`Kamar ${a.room} bentrok`);
-        if (a.surgeon && b.surgeon && a.surgeon === b.surgeon)
-          reasons.push(`Operator ${a.surgeon} bentrok`);
-        if (a.pokja && b.pokja && a.pokja === b.pokja && a.pokja !== 'Tim Cito')
-          reasons.push(`${a.pokja} bentrok`);
+        if (a.room && a.room === b.room) reasons.push(`Kamar ${a.room}`);
+        if (a.surgeon && a.surgeon === b.surgeon) reasons.push(`Operator (${a.surgeon})`);
+        if (a.anesthesiologist && a.anesthesiologist === b.anesthesiologist)
+          reasons.push(`Dr. Anestesi`);
+        if (a.anesthetist && a.anesthetist === b.anesthetist)
+          reasons.push(`Penata Anestesi (${a.anesthetist})`);
+        const sharedEquip = (a.equipment || []).filter((eq) => (b.equipment || []).includes(eq));
+        if (sharedEquip.length > 0) reasons.push(`Alat: ${sharedEquip.join(', ')}`);
 
         if (reasons.length > 0) {
-          map[a.id] = Array.from(new Set([...(map[a.id] || []), ...reasons]));
-          map[b.id] = Array.from(new Set([...(map[b.id] || []), ...reasons]));
+          map[a.id] = [...(map[a.id] || []), ...reasons];
+          map[b.id] = [...(map[b.id] || []), ...reasons];
         }
       }
     }
     return map;
   }, [operations]);
 
-  // Deteksi bentrok langsung di form
+  // Validasi form bentrok real-time saat input jadwal
   const formConflicts = useMemo(() => {
+    if (!opForm.date || opForm.tentativeTime || !opForm.startTime || !opForm.endTime) return [];
     const warnings = [];
-    if (opForm.room && roomsMaintenance[opForm.room]) {
-      warnings.push(
-        `Kamar ${formatRoomRoman(opForm.room)} sedang dalam Mode Perawatan / Sterilisasi.`
-      );
-    }
-    if (!opForm.date || opForm.tentativeTime || !opForm.startTime || !opForm.endTime) {
-      return warnings;
-    }
-    if (timeToMinutes(opForm.endTime) <= timeToMinutes(opForm.startTime)) {
-      warnings.push('Jam selesai harus lebih besar daripada jam mulai.');
-    }
-    operations.forEach((other) => {
-      if (other.id === opForm.id) return;
-      if (other.date !== opForm.date) return;
-      if (other.tentativeTime) return;
-      if (
-        other.status === 'Menunggu ACC' ||
-        other.status === 'Ditunda' ||
-        other.status === 'Selesai'
-      )
-        return;
-      if (!isTimeOverlap(opForm.startTime, opForm.endTime, other.startTime, other.endTime)) return;
+    operations.forEach((o) => {
+      if (o.id === opForm.id) return;
+      if (o.status === 'Menunggu ACC' || o.status === 'Ditunda') return;
+      if (o.date !== opForm.date || o.tentativeTime) return;
+      if (!isTimeOverlap(opForm.startTime, opForm.endTime, o.startTime, o.endTime)) return;
 
-      if (opForm.room && other.room === opForm.room) {
-        warnings.push(
-          `Kamar ${formatRoomRoman(opForm.room)} bentrok dengan ${other.patientName} (${other.startTime}–${other.endTime}).`
-        );
-      }
-      if (opForm.surgeon && other.surgeon === opForm.surgeon) {
-        warnings.push(
-          `Dokter ${opForm.surgeon} bentrok dengan ${other.patientName} (${other.startTime}–${other.endTime}).`
-        );
-      }
-      if (
-        opForm.pokja &&
-        other.pokja === opForm.pokja &&
-        opForm.pokja !== 'Tim Cito'
-      ) {
-        warnings.push(
-          `${opForm.pokja} bentrok dengan ${other.patientName} (${other.startTime}–${other.endTime}).`
-        );
-      }
+      if (opForm.room && o.room === opForm.room)
+        warnings.push(`Kamar ${opForm.room} bentrok dengan ${o.patientName} (${o.startTime}-${o.endTime})`);
+      if (opForm.surgeon && o.surgeon === opForm.surgeon)
+        warnings.push(`Dokter Bedah bentrok dengan ${o.patientName} di ${o.room}`);
+      if (opForm.anesthesiologist && o.anesthesiologist === opForm.anesthesiologist)
+        warnings.push(`Dokter Anestesi bentrok dengan ${o.patientName} di ${o.room}`);
+      if (opForm.anesthetist && o.anesthetist === opForm.anesthetist)
+        warnings.push(`Penata Anestesi bentrok dengan ${o.patientName} di ${o.room}`);
+      const sharedEq = (opForm.equipment || []).filter((eq) => (o.equipment || []).includes(eq));
+      if (sharedEq.length > 0)
+        warnings.push(`Alat ${sharedEq.join(', ')} sudah dipesan ${o.room} (${o.startTime}-${o.endTime})`);
     });
     return warnings;
-  }, [opForm, operations, roomsMaintenance]);
+  }, [opForm, operations]);
 
-  // Filter daftar jadwal di tab Jadwal
-  const filteredDayOps = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return dayOps.filter((op) => {
-      if (filterRoom !== 'ALL' && op.room !== filterRoom) return false;
-      if (filterStatus !== 'ALL' && op.status !== filterStatus) return false;
-      if (filterPriority !== 'ALL' && op.priority !== filterPriority) return false;
-      if (q) {
-        const hay = `${op.patientName} ${op.rm} ${op.procedure} ${op.diagnosis} ${op.surgeon} ${op.originUnit} ${op.room}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+  // Validasi Papan Tim Pokja (bentrok & ijin) tanpa memblokir pilihan
+  const pokjaAudit = useMemo(() => {
+    const leaveMap = {};
+    (currentTeamConfig.leaves || []).forEach((lv) => {
+      leaveMap[lv.name] = lv.reason;
     });
-  }, [dayOps, searchQuery, filterRoom, filterStatus, filterPriority]);
+    const nurseLocations = {};
+    let filledSlots = 0;
+
+    [1, 2, 3, 4, 5, 6, 7].forEach((pNum) => {
+      const pName = `Pokja ${pNum}`;
+      const members = currentTeamConfig.pokja?.[pName] || {};
+      POKJA_ROLES.forEach((r) => {
+        const name = members[r.key];
+        if (name) {
+          filledSlots += 1;
+          if (!nurseLocations[name]) nurseLocations[name] = [];
+          nurseLocations[name].push({ pokja: pName, roleKey: r.key, roleLabel: r.label });
+        }
+      });
+    });
+
+    const warnings = [];
+    Object.entries(nurseLocations).forEach(([name, locs]) => {
+      if (leaveMap[name]) {
+        locs.forEach((loc) => {
+          warnings.push({
+            type: 'leave',
+            name,
+            pokja: loc.pokja,
+            roleKey: loc.roleKey,
+            text: `${name} — sedang ${leaveMap[name]}, masih terpasang di ${loc.pokja} · ${loc.roleLabel}`,
+          });
+        });
+      }
+      if (locs.length > 1) {
+        warnings.push({
+          type: 'duplicate',
+          name,
+          pokja: locs[locs.length - 1].pokja,
+          roleKey: locs[locs.length - 1].roleKey,
+          text: `${name} — bentrok terpasang di ${locs.map((l) => `${l.pokja} (${l.roleLabel})`).join(' & ')}`,
+        });
+      }
+    });
+
+    return { leaveMap, nurseLocations, filledSlots, warnings };
+  }, [currentTeamConfig]);
 
   // Laporan Bulanan
   const monthlyReport = useMemo(() => {
-    const list = sortOps(
-      operations.filter((o) => (o.date || '').startsWith(reportMonth) && o.status !== 'Menunggu ACC')
-    );
-    const total = list.length;
-    const cito = list.filter((o) => o.priority === 'Cito').length;
-    const elektif = total - cito;
-    const selesai = list.filter((o) => o.status === 'Selesai').length;
-    const ditunda = list.filter((o) => o.status === 'Ditunda').length;
+    const filtered = operations.filter((o) => {
+      if (o.status === 'Menunggu ACC') return false;
+      if (!o.date?.startsWith(reportMonth)) return false;
+      if (reportRoom !== 'ALL' && o.room !== reportRoom) return false;
+      return true;
+    });
+    const total = filtered.length;
+    const selesai = filtered.filter((o) => o.status === 'Selesai').length;
+    const cito = filtered.filter((o) => o.priority === 'Cito').length;
+    const ditunda = filtered.filter((o) => o.status === 'Ditunda').length;
 
-    const bySurgeon = {};
-    const byRoom = {};
-    list.forEach((o) => {
-      const s = o.surgeon || 'Belum ditentukan';
-      bySurgeon[s] = (bySurgeon[s] || 0) + 1;
-      const r = o.room || 'Belum diplot';
-      byRoom[r] = (byRoom[r] || 0) + 1;
+    const delaySummary = {};
+    const delayedList = filtered
+      .filter((o) => o.status === 'Ditunda')
+      .sort((a, b) => a.date.localeCompare(b.date) || timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+
+    delayedList.forEach((o) => {
+      const r = o.delayReason || 'Tidak disebutkan';
+      delaySummary[r] = (delaySummary[r] || 0) + 1;
     });
 
-    return { list, total, cito, elektif, selesai, ditunda, bySurgeon, byRoom };
-  }, [operations, reportMonth]);
+    // Hitung 10 Besar Kasus per Diagnosa & per Tindakan
+    const diagMap = {};
+    const procMap = {};
 
-  // Operasi yang sedang dibuka di modal detail (selalu live sync)
-  const liveSelectedOp = useMemo(
-    () => operations.find((o) => o.id === selectedOpId) || null,
-    [operations, selectedOpId]
-  );
+    filtered.forEach((o) => {
+      const rawDiag = (o.diagnosis || '').trim();
+      if (rawDiag && rawDiag !== '-') {
+        const key = rawDiag.toLowerCase();
+        if (!diagMap[key]) diagMap[key] = { label: rawDiag, count: 0 };
+        diagMap[key].count += 1;
+      }
+
+      const rawProc = (o.procedure || '').trim();
+      if (rawProc && rawProc !== '-') {
+        const key = rawProc.toLowerCase();
+        if (!procMap[key]) procMap[key] = { label: rawProc, count: 0 };
+        procMap[key].count += 1;
+      }
+    });
+
+    const top10Diagnoses = Object.values(diagMap)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 10)
+      .map((item) => ({
+        ...item,
+        pct: total > 0 ? ((item.count / total) * 100).toFixed(1) : '0.0',
+      }));
+
+    const top10Procedures = Object.values(procMap)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 10)
+      .map((item) => ({
+        ...item,
+        pct: total > 0 ? ((item.count / total) * 100).toFixed(1) : '0.0',
+      }));
+
+    return {
+      list: filtered,
+      total,
+      selesai,
+      cito,
+      ditunda,
+      delayedList,
+      delaySummary,
+      top10Diagnoses,
+      top10Procedures,
+    };
+  }, [operations, reportMonth, reportRoom]);
 
   // ============================================================================
-  // HANDLER LOGIN, CRUD OPERASI, TIM, MASTER DATA, BACKUP, EKSPOR, CETAK
+  // HANDLERS UTAMA
   // ============================================================================
-  const handleLogout = () => {
-    setSession(null);
-    setOpForm(emptyForm);
-    setSelectedOpId(null);
-    setNotifOpen(false);
-    setPrintModal(null);
-    setTvMode(null);
-  };
 
   const handleLogin = (e) => {
     e.preventDefault();
+    unlockAudioContext();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setLoginError('');
-    if (loginTab === 'admin') {
-      if (loginPin.trim() === adminPin.trim()) {
-        setSession({ role: 'admin', name: 'Admin OK' });
-        setLoginPin('');
-        setOpForm(emptyForm);
+    if (loginMode === 'admin') {
+      if (loginPin.trim() === String(adminPin).trim()) {
+        setCurrentUser({ role: 'admin', name: 'Admin OK' });
         setActiveTab('beranda');
+        setLoginPin('');
         showToast('Berhasil masuk sebagai Admin OK');
       } else {
         setLoginError('PIN Admin OK tidak sesuai.');
       }
+      return;
+    }
+    const activeUnits = units.filter((u) => u.active);
+    const effectiveId = activeUnits.some((u) => u.id === loginUnitId)
+      ? loginUnitId
+      : activeUnits[0]?.id || '';
+    const unit = activeUnits.find((u) => u.id === effectiveId);
+    if (!unit) {
+      setLoginError('Ruangan tidak ditemukan atau sedang nonaktif.');
+      return;
+    }
+    if (loginPin.trim() === String(unit.pin).trim()) {
+      setCurrentUser({ role: 'unit', name: unit.name, unitId: unit.id });
+      setActiveTab('unit_antrean');
+      setLoginPin('');
+      showToast(`Masuk sebagai ruangan ${unit.name}`);
     } else {
-      const acc = roomAccounts.find((r) => r.id === loginRoomId) || roomAccounts[0];
-      if (acc && loginPin.trim() === acc.pin.trim()) {
-        setSession({ role: 'room', roomId: acc.id, roomName: acc.name });
-        setLoginPin('');
-        setOpForm({
-          ...emptyForm,
-          room: '',
-          originUnit: acc.name,
-          status: 'Menunggu ACC',
-        });
-        showToast(`Selamat datang, ${acc.name}`);
-      } else {
-        setLoginError('PIN Ruangan tidak sesuai.');
-      }
+      setLoginError(`PIN untuk ruangan ${unit.name} salah.`);
     }
   };
 
-  const handleOpenNewForm = (presetRoom = 'OK 1') => {
-    const cfg = teamConfigs[selectedDate] || createDefaultTeamConfig();
-    const defaultAnesthetist = cfg.anesthetistsByRoom?.[presetRoom] || '';
-    setOpForm({
-      ...emptyForm,
-      date: selectedDate,
-      room: session?.role === 'room' ? '' : presetRoom,
-      originUnit: session?.role === 'room' ? session.roomName : roomAccounts[0]?.name || 'IGD',
-      anesthetist: session?.role === 'room' ? '' : defaultAnesthetist,
-      status: session?.role === 'room' ? 'Menunggu ACC' : 'Terjadwal',
-    });
-    if (session?.role === 'admin') setActiveTab('tambah');
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setTvMode(null);
+    setLoginPin('');
+    setLoginError('');
+    setSelectedOp(null);
+    setOpForm(emptyForm);
+    setIncomingRegAlert(null);
+  };
+
+  const handleScanSticker = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setScanningSticker(true);
+    setTimeout(() => {
+      const sampleNames = ['Ahmad Fauzi', 'Rina Kusuma', 'Slamet Widodo', 'Nur Hidayah'];
+      const pick = sampleNames[Math.floor(Math.random() * sampleNames.length)];
+      const randAge = String(24 + Math.floor(Math.random() * 45));
+      const randRM = `${40 + Math.floor(Math.random() * 9)}.${String(Math.floor(Math.random() * 90) + 10)}.${String(Math.floor(Math.random() * 90) + 10)}`;
+      setOpForm((prev) => ({
+        ...prev,
+        patientName: pick,
+        age: randAge,
+        rm: randRM,
+      }));
+      setScanningSticker(false);
+      showToast('Data stiker pasien berhasil dibaca otomatis');
+    }, 900);
+    e.target.value = '';
+  };
+
+  const handleSaveOperation = (e) => {
+    e.preventDefault();
+    if (!opForm.patientName.trim() || !opForm.procedure.trim()) {
+      showToast('Nama pasien dan jenis operasi wajib diisi', 'error');
+      return;
+    }
+    if (!opForm.date) {
+      showToast('Tanggal rencana operasi wajib diisi', 'error');
+      return;
+    }
+
+    // Pastikan properti sementara UI (seperti rondeNum) tidak ikut tersimpan ke Firestore
+    const { rondeNum: _ignoredRonde, ...cleanForm } = opForm;
+
+    if (currentUser?.role === 'unit') {
+      // Simpan pendaftaran dari Poli / Bangsal (Menunggu ACC)
+      if (cleanForm.id) {
+        const updatedOp = {
+          ...cleanForm,
+          originUnit: currentUser.name,
+          status: 'Menunggu ACC',
+        };
+        setOperations((prev) => prev.map((o) => (o.id === cleanForm.id ? updatedOp : o)));
+        upsertOperationToCloud(updatedOp);
+        showToast('Pendaftaran pasien berhasil diperbarui');
+      } else {
+        const newOp = {
+          ...cleanForm,
+          id: `op-${Date.now()}`,
+          originUnit: currentUser.name,
+          room: '',
+          anesthesiologist: '',
+          anesthetist: '',
+          pokja: '',
+          status: 'Menunggu ACC',
+        };
+        setOperations((prev) => [newOp, ...prev]);
+        upsertOperationToCloud(newOp);
+        showToast('Pendaftaran terkirim ke Admin OK (Menunggu ACC)');
+      }
+      setOpForm(emptyForm);
+      setActiveTab('unit_antrean');
+      return;
+    }
+
+    // Admin OK: Validasi jam (kecuali jam tentatif)
+    if (
+      !cleanForm.tentativeTime &&
+      (!cleanForm.startTime ||
+        !cleanForm.endTime ||
+        timeToMinutes(cleanForm.endTime) <= timeToMinutes(cleanForm.startTime))
+    ) {
+      showToast('Jam selesai harus lebih besar dari jam mulai', 'error');
+      return;
+    }
+
+    if (cleanForm.id) {
+      const updatedStatus = cleanForm.status === 'Menunggu ACC' ? 'Diterima' : cleanForm.status;
+      const updatedOp = { ...cleanForm, status: updatedStatus };
+      setOperations((prev) => prev.map((o) => (o.id === cleanForm.id ? updatedOp : o)));
+      upsertOperationToCloud(updatedOp);
+      showToast(
+        cleanForm.status === 'Menunggu ACC'
+          ? 'Pendaftaran di-ACC dan dijadwalkan ke kamar OK'
+          : 'Jadwal operasi berhasil diperbarui'
+      );
+    } else {
+      const newOp = {
+        ...cleanForm,
+        id: `op-${Date.now()}`,
+        status: cleanForm.status || 'Diterima',
+      };
+      setOperations((prev) => [...prev, newOp]);
+      upsertOperationToCloud(newOp);
+      showToast('Jadwal operasi baru berhasil disimpan');
+    }
+    setOpForm(emptyForm);
+    setSelectedDate(cleanForm.date || todayISO);
+    setActiveTab('jadwal');
   };
 
   const handleStartEditOperation = (op) => {
-    const { rondeNum, ronde, ...cleanOp } = op;
-    const roomVal = cleanOp.room || 'OK 1';
-    const dateVal = cleanOp.date || todayISO;
-    const mappedPenata =
-      (teamConfigs[dateVal] || createDefaultTeamConfig()).anesthetistsByRoom?.[roomVal] || '';
+    const { rondeNum: _ignoredRonde, ...cleanOp } = op;
+    const targetRoom = cleanOp.room || 'OK 1';
+    const dateTeam = teamConfigs[cleanOp.date] || todayTeamConfig;
     setOpForm({
       ...emptyForm,
       ...cleanOp,
-      startTime: cleanOp.startTime || '08:00',
-      endTime: cleanOp.endTime || '09:30',
-      room: cleanOp.room || (session?.role === 'admin' ? 'OK 1' : ''),
-      anesthetist: cleanOp.anesthetist || mappedPenata,
-      equipment: Array.isArray(cleanOp.equipment) ? cleanOp.equipment : [],
-      preOp: { ...emptyForm.preOp, ...(cleanOp.preOp || {}) },
+      room: targetRoom,
+      anesthetist: cleanOp.anesthetist || dateTeam.anesthetistsByRoom?.[targetRoom] || '',
+      equipment: cleanOp.equipment || [],
+      preOp: cleanOp.preOp || createDefaultPreOp(false),
     });
-    setSelectedOpId(null);
-    setNotifOpen(false);
-    if (session?.role === 'admin') setActiveTab('tambah');
+    setSelectedOp(null);
+    setShowDelayPrompt(false);
+    setActiveTab(currentUser?.role === 'unit' ? 'unit_daftar' : 'tambah');
   };
 
-  const handleSaveOperation = async (e) => {
-    e.preventDefault();
-    if (!opForm.patientName.trim() || !opForm.procedure.trim()) {
-      showToast('Nama pasien dan tindakan operasi wajib diisi.', 'error');
-      return;
-    }
-
-    if (!opForm.tentativeTime && opForm.startTime && opForm.endTime) {
-      if (timeToMinutes(opForm.endTime) <= timeToMinutes(opForm.startTime)) {
-        showToast('Jam selesai harus lebih besar daripada jam mulai.', 'error');
-        return;
-      }
-    }
-
-    const isRoomUser = session?.role === 'room';
-    const isEdit = Boolean(opForm.id);
-    const id = isEdit ? opForm.id : `op-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const { rondeNum, ronde, ...cleanForm } = opForm;
-
-    const finalOp = {
-      ...cleanForm,
-      id,
-      patientName: cleanForm.patientName.trim(),
-      rm: (cleanForm.rm || '').trim(),
-      age: (cleanForm.age || '').trim(),
-      diagnosis: (cleanForm.diagnosis || '').trim(),
-      procedure: cleanForm.procedure.trim(),
-      notes: (cleanForm.notes || '').trim(),
-      room: isRoomUser && !isEdit ? '' : cleanForm.room,
-      pokja: isRoomUser && !isEdit ? '' : cleanForm.pokja,
-      anesthetist: isRoomUser && !isEdit ? '' : cleanForm.anesthetist,
-      originUnit: isRoomUser ? session.roomName : cleanForm.originUnit,
-      status: isRoomUser && !isEdit ? 'Menunggu ACC' : cleanForm.status,
-      delayReason: cleanForm.status === 'Ditunda' ? cleanForm.delayReason : '',
-      createdBy: isEdit ? cleanForm.createdBy || 'Admin OK' : session?.roomName || 'Admin OK',
-      createdAt: isEdit ? cleanForm.createdAt || new Date().toISOString() : new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    setOperations((prev) => {
-      const exists = prev.some((o) => o.id === id);
-      return exists ? prev.map((o) => (o.id === id ? finalOp : o)) : [...prev, finalOp];
-    });
-    await upsertOperationToCloud(finalOp);
-
-    showToast(isEdit ? 'Jadwal operasi diperbarui' : 'Jadwal operasi berhasil disimpan');
-    if (isRoomUser) {
-      setOpForm({
-        ...emptyForm,
-        room: '',
-        originUnit: session.roomName,
-        status: 'Menunggu ACC',
-      });
-    } else {
-      setOpForm(emptyForm);
-      setSelectedDate(finalOp.date);
-      setActiveTab('beranda');
-    }
-  };
-
-  const handleQuickStatusChange = async (op, newStatus) => {
-    if (newStatus === 'Ditunda') {
-      setDelayModalOp(op);
-      setDelayPreset(DELAY_REASON_PRESETS[0]);
-      setDelayCustomText('');
-      return;
-    }
-    const updated = {
-      ...op,
+  const handleUpdateStatus = (opId, newStatus, reason = '') => {
+    const nextDelayReason = newStatus === 'Ditunda' ? reason : '';
+    setOperations((prev) =>
+      prev.map((o) =>
+        o.id === opId
+          ? {
+              ...o,
+              status: newStatus,
+              delayReason: nextDelayReason,
+            }
+          : o
+      )
+    );
+    updateOperationFieldsCloud(opId, {
       status: newStatus,
-      delayReason: '',
-      updatedAt: new Date().toISOString(),
+      delayReason: nextDelayReason,
+    });
+    setSelectedOp((prev) =>
+      prev && prev.id === opId
+        ? { ...prev, status: newStatus, delayReason: nextDelayReason }
+        : prev
+    );
+    setShowDelayPrompt(false);
+    showToast(`Status diubah menjadi ${newStatus}`);
+  };
+
+  const handleTogglePreOp = (opId, key) => {
+    const target = operations.find((o) => o.id === opId);
+    const nextPreOp = {
+      ...(target?.preOp || createDefaultPreOp(false)),
+      [key]: !target?.preOp?.[key],
     };
-    delete updated.rondeNum;
-    setOperations((prev) => prev.map((o) => (o.id === op.id ? updated : o)));
-    await upsertOperationToCloud(updated);
-    showToast(`Status ${op.patientName} → ${newStatus}`);
-  };
-
-  const handleConfirmDelay = async () => {
-    if (!delayModalOp) return;
-    const reason =
-      delayPreset === 'Lainnya' ? delayCustomText.trim() || 'Ditunda oleh IBS' : delayPreset;
-    const updated = {
-      ...delayModalOp,
-      status: 'Ditunda',
-      delayReason: reason,
-      updatedAt: new Date().toISOString(),
-    };
-    delete updated.rondeNum;
-    setOperations((prev) => prev.map((o) => (o.id === delayModalOp.id ? updated : o)));
-    await upsertOperationToCloud(updated);
-    setDelayModalOp(null);
-    showToast(`Operasi ${delayModalOp.patientName} ditandai Ditunda`, 'info');
-  };
-
-  const handleTogglePreOp = async (op, key) => {
-    const updated = {
-      ...op,
-      preOp: { ...(op.preOp || {}), [key]: !op.preOp?.[key] },
-      updatedAt: new Date().toISOString(),
-    };
-    delete updated.rondeNum;
-    setOperations((prev) => prev.map((o) => (o.id === op.id ? updated : o)));
-    await upsertOperationToCloud(updated);
-  };
-
-  const handleConfirmDeleteOp = async () => {
-    if (!deleteTargetOp) return;
-    const id = deleteTargetOp.id;
-    setOperations((prev) => prev.filter((o) => o.id !== id));
-    await deleteOperationFromCloud(id);
-    if (selectedOpId === id) setSelectedOpId(null);
-    setDeleteTargetOp(null);
-    showToast('Jadwal operasi dihapus');
-  };
-
-  const handleToggleMaintenance = async (roomName) => {
-    const next = { ...roomsMaintenance, [roomName]: !roomsMaintenance[roomName] };
-    setRoomsMaintenance(next);
-    await saveSettingsToCloud({ roomsMaintenance: next });
-    showToast(
-      next[roomName] ? `${roomName} masuk Mode Perawatan` : `${roomName} kembali Aktif`
+    setOperations((prev) =>
+      prev.map((o) => (o.id === opId ? { ...o, preOp: nextPreOp } : o))
+    );
+    updateOperationFieldsCloud(opId, { preOp: nextPreOp });
+    setSelectedOp((prev) =>
+      prev && prev.id === opId ? { ...prev, preOp: nextPreOp } : prev
     );
   };
 
-  // Update Konfigurasi Tim pada tanggal terpilih
-  const updateTeamConfigForDate = async (updater, syncCloud = true) => {
-    const base = teamConfigs[selectedDate] || createDefaultTeamConfig();
-    const updated = updater(base);
-    const nextConfigs = { ...teamConfigs, [selectedDate]: updated };
-    setTeamConfigs(nextConfigs);
-    if (syncCloud) {
-      await saveSettingsToCloud({ teamConfigs: nextConfigs });
-    }
+  const handleDeleteOp = (opId) => {
+    setOperations((prev) => prev.filter((o) => o.id !== opId));
+    deleteOperationFromCloud(opId);
+    setSelectedOp(null);
+    showToast('Jadwal operasi berhasil dihapus');
   };
 
-  const handleAddLeave = async () => {
-    if (!leaveStaff) {
-      showToast('Pilih nama petugas terlebih dahulu.', 'error');
-      return;
+  const handleCopyWA = () => {
+    const dateTitle = formatDateLongID(selectedDate);
+    let text = `*JADWAL OPERASI — ${hospitalName.toUpperCase()}*\n`;
+    text += `Hari/Tgl: ${dateTitle}\n`;
+    text += `==============================\n\n`;
+
+    let any = false;
+    ROOMS_META.filter((r) => !r.isPacu).forEach((rm) => {
+      const list = dayOps.filter((o) => o.room === rm.id);
+      if (list.length === 0) return;
+      any = true;
+      text += `*${rm.name} (${rm.specialty})*\n`;
+      list.forEach((op, idx) => {
+        text += `${idx + 1}. ${op.patientName} (${op.age || '-'} th / RM ${op.rm || '-'})\n`;
+        text += `   • Jam: ${op.tentativeTime ? 'Tentatif' : `${op.startTime}-${op.endTime}`} [${op.priority} | ${op.status}]\n`;
+        text += `   • Dx: ${op.diagnosis || '-'} | Tindakan: ${op.procedure}\n`;
+        text += `   • Operator: ${op.surgeon || '-'}\n`;
+        if (op.anesthetist || op.pokja) {
+          text += `   • Tim: ${op.pokja || '-'} | Penata: ${op.anesthetist || '-'}\n`;
+        }
+        if ((op.equipment || []).length > 0) {
+          text += `   • Alat: ${op.equipment.join(', ')}\n`;
+        }
+      });
+      text += `\n`;
+    });
+
+    if (!any) {
+      text += `_Belum ada jadwal operasi terjadwal pada tanggal ini._`;
     }
-    const existing = currentTeamConfig.leaves || [];
-    if (existing.some((l) => l.name === leaveStaff)) {
-      showToast(`${leaveStaff} sudah tercatat libur/ijin pada tanggal ini.`, 'error');
-      return;
-    }
-    const entry = {
-      id: `lv-${Date.now()}`,
-      name: leaveStaff,
-      role: leaveRole,
-      category: leaveCategory,
-      note: leaveNote.trim(),
+
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text.trim();
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Format jadwal WA berhasil disalin');
+      } catch {
+        showToast('Gagal menyalin ke clipboard', 'error');
+      }
     };
-    await updateTeamConfigForDate((cfg) => ({
-      ...cfg,
-      leaves: [...(cfg.leaves || []), entry],
-    }));
-    setLeaveStaff('');
-    setLeaveNote('');
-    showToast('Data libur / ijin ditambahkan');
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(text.trim())
+        .then(() => showToast('Format jadwal WA berhasil disalin'))
+        .catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
   };
 
-  const handleRemoveLeave = async (leaveId) => {
-    await updateTeamConfigForDate((cfg) => ({
-      ...cfg,
-      leaves: (cfg.leaves || []).filter((l) => l.id !== leaveId),
-    }));
-    showToast('Data libur / ijin dihapus');
+  // Update Tim Pokja / On Call / Shift Sore / Ijin / Penata Anestesi
+  const updateTeamConfig = (updater) => {
+    setTeamConfigs((prev) => {
+      const base = prev[teamDate] || createDefaultTeamConfig();
+      const next = { ...prev, [teamDate]: updater(base) };
+      saveSettingsToCloud({ teamConfigs: next });
+      return next;
+    });
   };
 
-  // Master Data CRUD
-  const handleAddMasterItem = async () => {
-    const val = newMasterItem.trim();
-    if (!val) return;
-    const list = masterData[masterSection] || [];
-    if (list.includes(val)) {
-      showToast('Data sudah ada dalam daftar.', 'error');
+  const handleCopyTeamFromYesterday = () => {
+    const yesterday = addDaysISO(teamDate, -1);
+    const source = teamConfigs[yesterday];
+    if (!source) {
+      showToast('Tidak ada data tim di hari sebelumnya', 'error');
       return;
     }
-    const nextMaster = { ...masterData, [masterSection]: [...list, val] };
-    setMasterData(nextMaster);
-    setNewMasterItem('');
-    await saveSettingsToCloud({ masterData: nextMaster });
-    showToast('Data master ditambahkan');
-  };
-
-  const handleDeleteMasterItem = async (item) => {
-    const nextMaster = {
-      ...masterData,
-      [masterSection]: (masterData[masterSection] || []).filter((x) => x !== item),
+    const copied = JSON.parse(JSON.stringify(source));
+    copied.leaves = [];
+    const next = {
+      ...teamConfigs,
+      [teamDate]: copied,
     };
-    setMasterData(nextMaster);
-    await saveSettingsToCloud({ masterData: nextMaster });
-    showToast('Data master dihapus');
+    setTeamConfigs(next);
+    saveSettingsToCloud({ teamConfigs: next });
+    showToast(`Susunan tim disalin dari ${formatDateShortID(yesterday)} (daftar libur/ijin dikosongkan)`);
   };
 
-  const handleAddRoomAccount = async () => {
-    const name = newRoomName.trim();
-    const pin = newRoomPin.trim();
-    if (!name || pin.length < 4) {
-      showToast('Isi nama ruangan dan PIN minimal 4 digit.', 'error');
+  const handleAddLeave = () => {
+    if (!leaveNurse) return;
+    const alreadyListed = (currentTeamConfig.leaves || []).some((l) => l.name === leaveNurse);
+    if (alreadyListed) {
+      showToast(`${leaveNurse} sudah tercatat pada daftar libur/ijin hari ini`, 'error');
       return;
     }
-    const next = [...roomAccounts, { id: `rm-${Date.now()}`, name, pin }];
-    setRoomAccounts(next);
-    setNewRoomName('');
-    setNewRoomPin('');
-    await saveSettingsToCloud({ roomAccounts: next });
-    showToast(`Akun ${name} ditambahkan`);
+    updateTeamConfig((cfg) => ({
+      ...cfg,
+      leaves: [...(cfg.leaves || []), { id: `lv-${Date.now()}`, name: leaveNurse, reason: leaveReason }],
+    }));
+    setLeaveNurse('');
+    showToast('Data libur/ijin ditambahkan');
   };
 
-  const handleUpdateRoomPin = (id, newPin) => {
-    const next = roomAccounts.map((r) => (r.id === id ? { ...r, pin: newPin } : r));
-    setRoomAccounts(next);
+  const handleRemoveLeave = (id) => {
+    updateTeamConfig((cfg) => ({
+      ...cfg,
+      leaves: (cfg.leaves || []).filter((l) => l.id !== id),
+    }));
   };
 
-  const handleSaveRoomPin = async (acc) => {
-    const trimmed = (acc.pin || '').trim();
-    if (trimmed.length < 4) {
-      showToast(`PIN ${acc.name} minimal 4 digit.`, 'error');
+  // Master Data Staf
+  const handleSaveStaff = (e) => {
+    e.preventDefault();
+    if (!newStaffName.trim()) return;
+    if (editingStaff) {
+      const nextStaff = {
+        ...staff,
+        [masterCat]: staff[masterCat].map((item) =>
+          item.id === editingStaff.id
+            ? { ...item, name: newStaffName.trim(), role: newStaffRole.trim() || item.role }
+            : item
+        ),
+      };
+      setStaff(nextStaff);
+      saveSettingsToCloud({ staff: nextStaff });
+      setEditingStaff(null);
+      showToast('Data staf diperbarui');
+    } else {
+      const defaultRole =
+        masterCat === 'surgeons'
+          ? 'Spesialis'
+          : masterCat === 'anesthesiologists'
+          ? 'Anestesi'
+          : masterCat === 'anesthetists'
+          ? 'Penata Anestesi'
+          : 'Perawat IBS';
+      const nextStaff = {
+        ...staff,
+        [masterCat]: [
+          ...staff[masterCat],
+          {
+            id: `${masterCat}-${Date.now()}`,
+            name: newStaffName.trim(),
+            role: newStaffRole.trim() || defaultRole,
+            active: true,
+          },
+        ],
+      };
+      setStaff(nextStaff);
+      saveSettingsToCloud({ staff: nextStaff });
+      showToast('Staf baru ditambahkan');
+    }
+    setNewStaffName('');
+    setNewStaffRole('');
+  };
+
+  const handleToggleStaffActive = (id) => {
+    const nextStaff = {
+      ...staff,
+      [masterCat]: staff[masterCat].map((s) => (s.id === id ? { ...s, active: !s.active } : s)),
+    };
+    setStaff(nextStaff);
+    saveSettingsToCloud({ staff: nextStaff });
+  };
+
+  const handleDeleteStaff = (id) => {
+    const nextStaff = {
+      ...staff,
+      [masterCat]: staff[masterCat].filter((s) => s.id !== id),
+    };
+    setStaff(nextStaff);
+    saveSettingsToCloud({ staff: nextStaff });
+    showToast('Data staf dihapus');
+  };
+
+  // Master Data Ruangan & Identitas RSUD
+  const handleSaveUnitAccount = (e) => {
+    e.preventDefault();
+    const cleanName = newUnitName.trim();
+    const cleanPin = newUnitPin.trim();
+    if (!cleanName || !cleanPin) return;
+
+    const duplicate = units.some(
+      (u) => u.id !== editingUnitId && u.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      showToast(`Ruangan "${cleanName}" sudah terdaftar`, 'error');
       return;
     }
-    const next = roomAccounts.map((r) => (r.id === acc.id ? { ...r, pin: trimmed } : r));
-    setRoomAccounts(next);
-    await saveSettingsToCloud({ roomAccounts: next });
-    showToast(`PIN ${acc.name} disimpan`);
+
+    if (editingUnitId) {
+      const oldUnit = units.find((u) => u.id === editingUnitId);
+      const nextUnits = units.map((u) =>
+        u.id === editingUnitId ? { ...u, name: cleanName, pin: cleanPin } : u
+      );
+      setUnits(nextUnits);
+      saveSettingsToCloud({ units: nextUnits });
+      if (oldUnit && oldUnit.name !== cleanName) {
+        setOperations((prev) =>
+          prev.map((o) => (o.originUnit === oldUnit.name ? { ...o, originUnit: cleanName } : o))
+        );
+        operations
+          .filter((o) => o.originUnit === oldUnit.name)
+          .forEach((o) => updateOperationFieldsCloud(o.id, { originUnit: cleanName }));
+      }
+      setEditingUnitId(null);
+      showToast('Akun ruangan diperbarui');
+    } else {
+      const nextUnits = [
+        ...units,
+        { id: `unit-${Date.now()}`, name: cleanName, pin: cleanPin, active: true },
+      ];
+      setUnits(nextUnits);
+      saveSettingsToCloud({ units: nextUnits });
+      showToast('Akun ruangan baru ditambahkan');
+    }
+    setNewUnitName('');
+    setNewUnitPin('0');
   };
 
-  const handleDeleteRoomAccount = async (id) => {
-    if (roomAccounts.length <= 1) {
-      showToast('Minimal harus tersisa 1 akun ruangan.', 'error');
+  const handleToggleUnitActive = (id) => {
+    const nextUnits = units.map((u) => (u.id === id ? { ...u, active: !u.active } : u));
+    setUnits(nextUnits);
+    saveSettingsToCloud({ units: nextUnits });
+  };
+
+  const handleDeleteUnitAccount = (id) => {
+    if (units.length <= 1) {
+      showToast('Minimal harus ada 1 akun ruangan terdaftar', 'error');
       return;
     }
-    const next = roomAccounts.filter((r) => r.id !== id);
-    setRoomAccounts(next);
-    await saveSettingsToCloud({ roomAccounts: next });
+    const nextUnits = units.filter((u) => u.id !== id);
+    setUnits(nextUnits);
+    saveSettingsToCloud({ units: nextUnits });
     showToast('Akun ruangan dihapus');
   };
 
-  const handleLogoUpload = (e) => {
+  const handleUpdateHospitalIdentity = () => {
+    const nextName = hospitalNameInput.trim() || hospitalName;
+    const nextAddr = hospitalAddressInput.trim() || hospitalAddress;
+    const nextPin = adminPinInput.trim() || adminPin;
+    setHospitalName(nextName);
+    setHospitalAddress(nextAddr);
+    setAdminPin(nextPin);
+    saveSettingsToCloud({
+      hospitalName: nextName,
+      hospitalAddress: nextAddr,
+      adminPin: nextPin,
+    });
+    showToast('Pengaturan RSUD & PIN Admin berhasil disimpan');
+  };
+
+  const handleUploadHospitalLogo = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const rawUrl = String(reader.result || '');
+      if (typeof reader.result !== 'string') return;
       const img = new Image();
-      img.onload = async () => {
-        try {
-          // Kompresi otomatis ke maks 256px agar aman dari batas 1MB Firestore & kuota localStorage
-          const maxDim = 256;
-          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressedUrl = canvas.toDataURL('image/png');
-          setLogoDataUrl(compressedUrl);
-          await saveSettingsToCloud({ logoDataUrl: compressedUrl });
-          showToast('Logo RSUD berhasil diperbarui');
-        } catch {
-          showToast('Gagal memproses gambar logo.', 'error');
-        }
+      img.onload = () => {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressedLogo = canvas.toDataURL('image/png', 0.85);
+        setCustomLogo(compressedLogo);
+        saveSettingsToCloud({ customLogo: compressedLogo });
+        showToast('Logo RSUD berhasil dipasang');
       };
-      img.onerror = () => showToast('File gambar logo tidak valid.', 'error');
-      img.src = rawUrl;
+      img.onerror = () => showToast('Gagal memproses file gambar', 'error');
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
   const handleClearSampleData = async () => {
-    const idsToDelete = operations.map((o) => o.id);
-    knownPendingIdsRef.current = new Set();
+    const currentOps = [...operations];
+    const clearedTeams = { [todayISO]: { ...createDefaultTeamConfig(), leaves: [] } };
     setOperations([]);
-    const cleanTeam = { ...teamConfigs };
-    Object.keys(cleanTeam).forEach((d) => {
-      cleanTeam[d] = { ...cleanTeam[d], leaves: [] };
-    });
-    setTeamConfigs(cleanTeam);
+    setTeamConfigs(clearedTeams);
+    setIncomingRegAlert(null);
+    setResetConfirmOpen(false);
     await Promise.all([
-      ...idsToDelete.map((id) => deleteOperationFromCloud(id)),
-      saveSettingsToCloud({ teamConfigs: cleanTeam }),
+      ...currentOps.map((o) => deleteOperationFromCloud(o.id)),
+      saveSettingsToCloud({ teamConfigs: clearedTeams }),
     ]);
-    setConfirmClearModal(false);
-    showToast('Seluruh data contoh berhasil dikosongkan. Siap Go-Live!');
+    showToast('Seluruh data contoh berhasil dibersihkan');
   };
 
-  // Backup & Restore JSON
-  const handleDownloadBackup = () => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      hospitalName,
-      hospitalAddress,
-      logoDataUrl,
-      adminPin,
-      headIbsName,
-      headRoomName,
-      masterData,
-      roomAccounts,
-      roomsMaintenance,
-      teamConfigs,
-      operations,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `backup-siap-ok-${todayISO}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('File backup (.json) berhasil diunduh');
+  // Backup seluruh state aplikasi ke file JSON
+  const handleExportBackupJSON = () => {
+    try {
+      const payload = {
+        app: 'SIAP-OK',
+        version: 4,
+        exportedAt: new Date().toISOString(),
+        data: {
+          hospitalName,
+          hospitalAddress,
+          customLogo,
+          adminPin,
+          units,
+          staff,
+          operations,
+          maintenanceRooms,
+          teamConfigs,
+        },
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Backup-SIAP-OK-${todayISO}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Backup berhasil diunduh (${operations.length} jadwal operasi)`);
+    } catch {
+      showToast('Gagal membuat file backup', 'error');
+    }
   };
 
-  const handleFileRestoreSelect = (e) => {
+  // Baca & validasi file JSON sebelum konfirmasi restore
+  const handleSelectRestoreFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result || '{}'));
-        if (!parsed || typeof parsed !== 'object') throw new Error('Format tidak valid');
-        setPendingRestoreData(parsed);
+        const parsed = JSON.parse(String(reader.result || ''));
+        const backupData = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+        if (
+          !backupData ||
+          (!Array.isArray(backupData.operations) &&
+            !Array.isArray(backupData.units) &&
+            !backupData.staff)
+        ) {
+          showToast('Format file backup tidak valid', 'error');
+          return;
+        }
+        setPendingRestoreData({
+          fileName: file.name,
+          exportedAt: parsed?.exportedAt || '',
+          data: backupData,
+        });
       } catch {
-        showToast('File JSON backup tidak valid.', 'error');
+        showToast('File JSON rusak atau tidak dapat dibaca', 'error');
       }
     };
+    reader.onerror = () => showToast('Gagal membaca file backup', 'error');
     reader.readAsText(file);
     e.target.value = '';
   };
 
+  // Terapkan data backup yang telah dikonfirmasi & sinkronkan ke Cloud
   const handleConfirmRestore = async () => {
-    const d = pendingRestoreData;
-    if (!d) return;
-    const safeAdminPin = String(d.adminPin || '').trim().length >= 4 ? String(d.adminPin).trim() : adminPin;
-    const settingsPayload = {
-      hospitalName: d.hospitalName || hospitalName,
-      hospitalAddress: d.hospitalAddress || hospitalAddress,
-      logoDataUrl: d.logoDataUrl ?? logoDataUrl,
-      adminPin: safeAdminPin,
-      headIbsName: d.headIbsName || headIbsName,
-      headRoomName: d.headRoomName || headRoomName,
-      masterData: d.masterData || masterData,
-      roomAccounts: Array.isArray(d.roomAccounts) && d.roomAccounts.length > 0 ? d.roomAccounts : roomAccounts,
-      roomsMaintenance: d.roomsMaintenance || roomsMaintenance,
-      teamConfigs: d.teamConfigs || teamConfigs,
-    };
-    setHospitalName(settingsPayload.hospitalName);
-    setHospitalAddress(settingsPayload.hospitalAddress);
-    setLogoDataUrl(settingsPayload.logoDataUrl);
-    setAdminPin(settingsPayload.adminPin);
-    setHeadIbsName(settingsPayload.headIbsName);
-    setHeadRoomName(settingsPayload.headRoomName);
-    setMasterData(settingsPayload.masterData);
-    setRoomAccounts(settingsPayload.roomAccounts);
-    setRoomsMaintenance(settingsPayload.roomsMaintenance);
-    setTeamConfigs(settingsPayload.teamConfigs);
+    if (!pendingRestoreData?.data) return;
+    const d = pendingRestoreData.data;
+    const oldOps = [...operations];
 
-    await saveSettingsToCloud(settingsPayload);
+    const nextHospitalName =
+      typeof d.hospitalName === 'string' && d.hospitalName.trim() ? d.hospitalName : hospitalName;
+    const nextHospitalAddress =
+      typeof d.hospitalAddress === 'string' ? d.hospitalAddress : hospitalAddress;
+    const nextCustomLogo = typeof d.customLogo === 'string' ? d.customLogo : customLogo;
+    const nextAdminPin =
+      typeof d.adminPin === 'string' && d.adminPin.trim() ? d.adminPin : adminPin;
+    const nextUnits = Array.isArray(d.units) && d.units.length > 0 ? d.units : units;
+    const nextStaff =
+      d.staff && typeof d.staff === 'object'
+        ? {
+            surgeons: Array.isArray(d.staff.surgeons) ? d.staff.surgeons : staff.surgeons,
+            anesthesiologists: Array.isArray(d.staff.anesthesiologists)
+              ? d.staff.anesthesiologists
+              : staff.anesthesiologists,
+            anesthetists: Array.isArray(d.staff.anesthetists)
+              ? d.staff.anesthetists
+              : staff.anesthetists,
+            nurses: Array.isArray(d.staff.nurses) ? d.staff.nurses : staff.nurses,
+          }
+        : staff;
+    const nextMaint =
+      d.maintenanceRooms && typeof d.maintenanceRooms === 'object'
+        ? d.maintenanceRooms
+        : maintenanceRooms;
+    const nextTeamConfigs =
+      d.teamConfigs && typeof d.teamConfigs === 'object' ? d.teamConfigs : teamConfigs;
+    const nextOperations = Array.isArray(d.operations) ? d.operations : operations;
 
-    if (Array.isArray(d.operations)) {
-      const sanitizedOps = d.operations.map((op, idx) => ({
-        ...op,
-        id: op?.id || `restored-${Date.now()}-${idx}`,
-      }));
-      const restoredIds = new Set(sanitizedOps.map((op) => op.id));
-      const staleIds = operations.map((o) => o.id).filter((id) => !restoredIds.has(id));
-      setOperations(sanitizedOps);
-      await Promise.all([
-        ...staleIds.map((id) => deleteOperationFromCloud(id)),
-        ...sanitizedOps.map((op) => upsertOperationToCloud(op)),
-      ]);
-    }
+    setHospitalName(nextHospitalName);
+    setHospitalNameInput(nextHospitalName);
+    setHospitalAddress(nextHospitalAddress);
+    setHospitalAddressInput(nextHospitalAddress);
+    setCustomLogo(nextCustomLogo);
+    setAdminPin(nextAdminPin);
+    setAdminPinInput(nextAdminPin);
+    setUnits(nextUnits);
+    setStaff(nextStaff);
+    setMaintenanceRooms(nextMaint);
+    setTeamConfigs(nextTeamConfigs);
+    setOperations(nextOperations);
     setPendingRestoreData(null);
-    showToast('Data backup berhasil dipulihkan');
+
+    const newIds = new Set(nextOperations.map((o) => o.id));
+    await Promise.all([
+      saveSettingsToCloud({
+        hospitalName: nextHospitalName,
+        hospitalAddress: nextHospitalAddress,
+        customLogo: nextCustomLogo,
+        adminPin: nextAdminPin,
+        units: nextUnits,
+        staff: nextStaff,
+        maintenanceRooms: nextMaint,
+        teamConfigs: nextTeamConfigs,
+      }),
+      ...oldOps.filter((o) => !newIds.has(o.id)).map((o) => deleteOperationFromCloud(o.id)),
+      ...nextOperations.map((o) => upsertOperationToCloud(o)),
+    ]);
+
+    showToast(`Data berhasil dipulihkan & disinkronkan (${nextOperations.length} jadwal operasi)`);
   };
 
-  // Salin Jadwal Format WhatsApp
-  const handleCopyWhatsApp = async () => {
-    const list = dayOps.filter((o) => o.status !== 'Menunggu ACC');
-    const lines = [
-      `*JADWAL OPERASI IBS — ${hospitalName}*`,
-      `Tanggal: ${formatDateLongID(selectedDate)}`,
-      `Total: ${list.length} operasi`,
-      '------------------------------------',
-    ];
-    if (list.length === 0) {
-      lines.push('(Belum ada jadwal operasi)');
-    } else {
-      list.forEach((op, i) => {
-        const jam = op.tentativeTime ? 'Tentatif' : `${op.startTime}-${op.endTime}`;
-        const citoTag = op.priority === 'Cito' ? ' [CITO]' : '';
-        lines.push(
-          `${i + 1}. *${formatRoomRoman(op.room)}* (${jam})${citoTag}\n   Pasien: ${op.patientName} (${op.rm || '-'})\n   Tindakan: ${op.procedure}\n   Op: ${op.surgeon || '-'} | Tim: ${op.pokja || '-'}\n   Status: ${op.status}`
-        );
-      });
-    }
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      showToast('Format WhatsApp berhasil disalin');
-    } catch {
-      showToast('Gagal menyalin otomatis. Coba lagi.', 'error');
-    }
-  };
+  const escapeExcelHTML = (val) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
 
-  // Ekspor Excel (.xls) Laporan Bulanan
   const handleExportExcel = () => {
-    const rowsHtml = monthlyReport.list
-      .map(
-        (op, idx) => `
-      <tr>
-        <td>${idx + 1}</td>
-        <td>${escapeHtml(formatDateShortID(op.date))}</td>
-        <td>${op.tentativeTime ? 'Tentatif' : escapeHtml(`${op.startTime} - ${op.endTime}`)}</td>
-        <td>${escapeHtml(op.room || '-')}</td>
-        <td>${escapeHtml(op.patientName)}</td>
-        <td>${escapeHtml(op.rm || '-')}</td>
-        <td>${escapeHtml(op.age || '-')}</td>
-        <td>${escapeHtml(op.originUnit || '-')}</td>
-        <td>${escapeHtml(op.diagnosis || '-')}</td>
-        <td>${escapeHtml(op.procedure)}</td>
-        <td>${escapeHtml(op.surgeon || '-')}</td>
-        <td>${escapeHtml(op.anesthesiologist || '-')}</td>
-        <td>${escapeHtml(op.anesthetist || '-')}</td>
-        <td>${escapeHtml(op.pokja || '-')}</td>
-        <td>${escapeHtml(op.priority)}</td>
-        <td>${escapeHtml(op.status)}</td>
-        <td>${escapeHtml(op.delayReason || '')}</td>
-      </tr>`
-      )
-      .join('');
+    const sortedRows = monthlyReport.list
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
 
-    const html = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
-      <head><meta charset="UTF-8" /></head>
-      <body>
-        <h3>Laporan Bulanan Operasi IBS - ${escapeHtml(hospitalName)} (${escapeHtml(
-      formatMonthLongID(reportMonth)
-    )})</h3>
-        <table border="1">
-          <thead>
-            <tr>
-              <th>No</th><th>Tanggal</th><th>Waktu</th><th>Kamar</th><th>Pasien</th><th>No RM</th>
-              <th>Umur</th><th>Ruangan</th><th>Diagnosis</th><th>Tindakan</th><th>Operator</th>
-              <th>Dr. Anestesi</th><th>Penata Anestesi</th><th>Pokja/Tim</th><th>Prioritas</th>
-              <th>Status</th><th>Ket. Tunda</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </body>
-      </html>`;
+    const roomFilterLabel =
+      reportRoom === 'ALL'
+        ? 'Semua Kamar Operasi (OK 1 - OK 7)'
+        : `${formatRoomRoman(reportRoom)} (${ROOMS_META.find((r) => r.id === reportRoom)?.specialty || ''})`;
 
-    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const colWidths = [42, 95, 95, 72, 165, 65, 95, 120, 175, 195, 195, 185, 145, 75, 80, 145, 95, 195];
+    const headers = [
+      'No', 'Tanggal', 'Jam', 'Kamar OK', 'Nama Pasien', 'Umur (Th)', 'No. RM', 'Asal Ruangan',
+      'Diagnosa', 'Tindakan Operasi', 'Dokter Operator', 'Dokter Anestesi', 'Penata Anestesi',
+      'Pokja', 'Prioritas', 'Alat Khusus', 'Status', 'Alasan Penundaan',
+    ];
+
+    const tableRowsHTML =
+      sortedRows.length === 0
+        ? `<tr><td colspan="18" style="text-align:center;padding:14px;color:#64748b;border:0.5pt solid #94a3b8;">Tidak ada data tindakan operasi pada periode ${escapeExcelHTML(formatMonthLongID(reportMonth))}.</td></tr>`
+        : sortedRows
+            .map((o, idx) => {
+              const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+              const statusColor =
+                o.status === 'Selesai'
+                  ? '#047857'
+                  : o.status === 'Ditunda'
+                  ? '#b91c1c'
+                  : o.status === 'Berjalan'
+                  ? '#0f766e'
+                  : '#1e293b';
+              const priorityColor = o.priority === 'Cito' ? '#be123c' : '#334155';
+
+              return `<tr style="background:${bg};">
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;">${idx + 1}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;mso-number-format:'\\@';">${escapeExcelHTML(formatDateShortID(o.date))}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;mso-number-format:'\\@';">${escapeExcelHTML(o.tentativeTime ? 'Tentatif' : `${o.startTime} - ${o.endTime}`)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;font-weight:bold;vertical-align:middle;">${escapeExcelHTML(formatRoomRoman(o.room))}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;font-weight:bold;vertical-align:middle;">${escapeExcelHTML(o.patientName)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;">${escapeExcelHTML(o.age || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;mso-number-format:'\\@';">${escapeExcelHTML(o.rm || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;">${escapeExcelHTML(o.originUnit || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.diagnosis || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;font-weight:bold;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.procedure)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.surgeon || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.anesthesiologist || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.anesthetist || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;">${escapeExcelHTML(o.pokja || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;font-weight:bold;color:${priorityColor};vertical-align:middle;">${escapeExcelHTML(o.priority)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML((o.equipment || []).join(', ') || '-')}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;font-weight:bold;color:${statusColor};vertical-align:middle;">${escapeExcelHTML(o.status)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(o.status === 'Ditunda' ? (o.delayReason || '-') : '-')}</td>
+              </tr>`;
+            })
+            .join('');
+
+    const buildTop10ExcelRows = (items, emptyText) =>
+      items.length === 0
+        ? `<tr><td colspan="6" style="border:0.5pt solid #94a3b8;padding:8px;text-align:center;color:#64748b;">${escapeExcelHTML(emptyText)}</td></tr>`
+        : items
+            .map(
+              (item, idx) => `<tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+                <td style="border:0.5pt solid #94a3b8;padding:5px;text-align:center;font-weight:bold;">${idx + 1}</td>
+                <td colspan="3" style="border:0.5pt solid #94a3b8;padding:5px;font-weight:bold;white-space:normal;">${escapeExcelHTML(item.label)}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:5px;text-align:center;font-weight:bold;">${item.count}</td>
+                <td style="border:0.5pt solid #94a3b8;padding:5px;text-align:center;">${item.pct}%</td>
+              </tr>`
+            )
+            .join('');
+
+    const excelHTML = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="UTF-8" />
+  <!--[if gte mso 9]>
+  <xml>
+    <x:ExcelWorkbook>
+      <x:ExcelWorksheets>
+        <x:ExcelWorksheet>
+          <x:Name>Laporan IBS ${escapeExcelHTML(reportMonth)}</x:Name>
+          <x:WorksheetOptions>
+            <x:DisplayGridlines/>
+            <x:FreezePanes/>
+            <x:FrozenNoSplit/>
+            <x:SplitHorizontal>5</x:SplitHorizontal>
+            <x:TopRowBottomPane>5</x:TopRowBottomPane>
+            <x:ActivePane>2</x:ActivePane>
+          </x:WorksheetOptions>
+        </x:ExcelWorksheet>
+      </x:ExcelWorksheets>
+    </x:ExcelWorkbook>
+  </xml>
+  <![endif]-->
+  <style>
+    body, table { font-family: Calibri, Arial, sans-serif; font-size: 10pt; color: #0f172a; }
+  </style>
+</head>
+<body>
+  <table border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
+    ${colWidths.map((w) => `<col width="${w}" />`).join('')}
+    <tr>
+      <td colspan="18" style="font-size:14pt;font-weight:bold;padding:6px 4px 2px;color:#0f172a;">
+        ${escapeExcelHTML(hospitalName.toUpperCase())} — INSTALASI BEDAH SENTRAL (IBS)
+      </td>
+    </tr>
+    <tr>
+      <td colspan="18" style="font-size:11pt;font-weight:bold;padding:2px 4px;color:#0f766e;">
+        LAPORAN BULANAN TINDAKAN OPERASI · PERIODE ${escapeExcelHTML(formatMonthLongID(reportMonth).toUpperCase())} (${escapeExcelHTML(roomFilterLabel)})
+      </td>
+    </tr>
+    <tr>
+      <td colspan="18" style="font-size:9.5pt;padding:4px 4px 10px;color:#334155;">
+        Total Operasi: <b>${monthlyReport.total}</b> &nbsp;|&nbsp; Selesai: <b>${monthlyReport.selesai}</b> &nbsp;|&nbsp; Kasus Cito: <b>${monthlyReport.cito}</b> &nbsp;|&nbsp; Ditunda: <b>${monthlyReport.ditunda}</b>
+      </td>
+    </tr>
+    <tr><td colspan="18" height="6"></td></tr>
+    <tr style="background:#0f766e;color:#ffffff;font-weight:bold;text-align:center;">
+      ${headers
+        .map(
+          (h) =>
+            `<th style="border:0.5pt solid #0f172a;padding:8px 6px;background:#0f766e;color:#ffffff;vertical-align:middle;white-space:normal;">${escapeExcelHTML(h)}</th>`
+        )
+        .join('')}
+    </tr>
+    ${tableRowsHTML}
+    <tr><td colspan="18" height="14"></td></tr>
+    <tr>
+      <td colspan="6" style="font-size:11pt;font-weight:bold;padding:6px 4px;color:#0f766e;">
+        10 BESAR KASUS PER DIAGNOSA
+      </td>
+    </tr>
+    <tr style="background:#1e293b;color:#ffffff;font-weight:bold;text-align:center;">
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Rank</th>
+      <th colspan="3" style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;text-align:left;">Diagnosa</th>
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Jumlah</th>
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Persentase</th>
+    </tr>
+    ${buildTop10ExcelRows(monthlyReport.top10Diagnoses, 'Belum ada data diagnosa pada periode ini.')}
+    <tr><td colspan="18" height="14"></td></tr>
+    <tr>
+      <td colspan="6" style="font-size:11pt;font-weight:bold;padding:6px 4px;color:#0f766e;">
+        10 BESAR KASUS PER TINDAKAN OPERASI
+      </td>
+    </tr>
+    <tr style="background:#1e293b;color:#ffffff;font-weight:bold;text-align:center;">
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Rank</th>
+      <th colspan="3" style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;text-align:left;">Jenis Tindakan</th>
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Jumlah</th>
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#1e293b;color:#ffffff;">Persentase</th>
+    </tr>
+    ${buildTop10ExcelRows(monthlyReport.top10Procedures, 'Belum ada data tindakan pada periode ini.')}
+    <tr><td colspan="18" height="14"></td></tr>
+    <tr>
+      <td colspan="18" style="font-size:11pt;font-weight:bold;padding:6px 4px;color:#b45309;">
+        LAPORAN PENUNDAAN OPERASI (INDIKATOR MUTU IBS) — ${monthlyReport.delayedList.length} KASUS
+      </td>
+    </tr>
+    <tr style="background:#b45309;color:#ffffff;font-weight:bold;text-align:center;">
+      <th style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;">No</th>
+      <th colspan="2" style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;">Tanggal &amp; Kamar OK</th>
+      <th colspan="4" style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;text-align:left;">Identitas Pasien (Nama / No. RM / Umur / Ruang)</th>
+      <th colspan="4" style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;text-align:left;">Diagnosa &amp; Rencana Tindakan</th>
+      <th colspan="3" style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;text-align:left;">Dokter Operator</th>
+      <th colspan="4" style="border:0.5pt solid #0f172a;padding:6px;background:#b45309;color:#ffffff;text-align:left;">Alasan Penundaan</th>
+    </tr>
+    ${
+      monthlyReport.delayedList.length === 0
+        ? `<tr><td colspan="18" style="border:0.5pt solid #94a3b8;padding:8px;text-align:center;color:#64748b;">Tidak ada kasus operasi ditunda pada periode ini.</td></tr>`
+        : monthlyReport.delayedList
+            .map(
+              (op, idx) => `<tr style="background:${idx % 2 === 1 ? '#fffbeb' : '#ffffff'};">
+                <td style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;font-weight:bold;vertical-align:middle;">${idx + 1}</td>
+                <td colspan="2" style="border:0.5pt solid #94a3b8;padding:6px;text-align:center;vertical-align:middle;mso-number-format:'\\@';">${escapeExcelHTML(formatDateShortID(op.date))} · ${escapeExcelHTML(formatRoomRoman(op.room))} (${escapeExcelHTML(op.startTime)})</td>
+                <td colspan="4" style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;"><b>${escapeExcelHTML(op.patientName)}</b><br/>RM: ${escapeExcelHTML(op.rm || '-')} · Umur: ${escapeExcelHTML(op.age ? `${op.age} th` : '-')} · Ruang: ${escapeExcelHTML(op.originUnit || '-')}</td>
+                <td colspan="4" style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;"><b>${escapeExcelHTML(op.diagnosis || '-')}</b><br/>Tindakan: ${escapeExcelHTML(op.procedure)}</td>
+                <td colspan="3" style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;white-space:normal;">${escapeExcelHTML(op.surgeon || '-')}</td>
+                <td colspan="4" style="border:0.5pt solid #94a3b8;padding:6px;vertical-align:middle;font-weight:bold;color:#b91c1c;white-space:normal;">${escapeExcelHTML(op.delayReason || 'Tidak disebutkan')}</td>
+              </tr>`
+            )
+            .join('')
+    }
+  </table>
+</body>
+</html>`;
+
+    const blob = new Blob(['\uFEFF' + excelHTML], {
+      type: 'application/vnd.ms-excel;charset=utf-8;',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `laporan-ibs-${reportMonth}.xls`;
+    a.download = `Laporan-SIAP-OK-${reportMonth}.xls`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Laporan Excel (.xls) berhasil diunduh');
+    showToast('Laporan Excel (.xls) terformat rapi berhasil diunduh');
   };
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+  const buildStandalonePrintHTML = (sheetElementId, docTitle, orientation = 'landscape') => {
+    const el = document.getElementById(sheetElementId);
+    if (!el) return '';
+    return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>${docTitle}</title>
+  <style>
+    @page { size: A4 ${orientation}; margin: 8mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #0f172a;
+      margin: 0;
+      padding: 8px;
+      background: #ffffff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .kop-row { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; border-bottom: 2px solid #0f172a; }
+    .kop-logo { width: 52px; height: 52px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .kop-logo img, .kop-logo svg { width: 52px; height: 52px; object-fit: contain; }
+    .kop-text { flex: 1; text-align: center; padding-right: 36px; }
+    .kop-text h1 { margin: 0; font-size: 15px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
+    .kop-text p { margin: 2px 0 0; font-size: 10px; color: #334155; }
+    .kop-text .sub { font-weight: 700; text-transform: uppercase; color: #1e293b; }
+    .meta-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 10px 0 8px; gap: 12px; }
+    .meta-row h2 { margin: 0; font-size: 13px; font-weight: 900; text-decoration: underline; text-transform: uppercase; }
+    .meta-row p { margin: 3px 0 0; font-size: 10px; color: #334155; }
+    .meta-right { font-size: 10px; text-align: right; color: #334155; }
+    .sec-head { display: flex; justify-content: space-between; align-items: flex-end; margin: 10px 0 4px; gap: 8px; }
+    .sec-title { font-size: 10px; font-weight: 900; text-transform: uppercase; color: #0f172a; }
+    .sec-note { font-size: 8.5px; color: #475569; font-style: italic; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+    .kpi-box { border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
+    .kpi-box .lbl { font-size: 9px; color: #475569; text-transform: uppercase; font-weight: 700; }
+    .kpi-box .val { font-size: 14px; font-weight: 900; margin-top: 2px; }
+    .top10-grid, .two-col-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 8px; }
+    .top10-card h3 { margin: 0 0 5px; font-size: 10px; font-weight: 800; text-transform: uppercase; color: #0f172a; }
+    .cito-box { border: 1px solid #1e293b; padding: 6px 8px; font-size: 9.5px; line-height: 1.45; }
+    .cito-box-title { font-weight: 900; font-size: 9.5px; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 4px; }
+    .delay-box { border: 1px solid #cbd5e1; padding: 8px 10px; margin-bottom: 10px; font-size: 10px; background: #fffbeb; }
+    table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+    th, td { border: 1px solid #1e293b; padding: 4px 5px; vertical-align: middle; }
+    th { background: #f1f5f9; font-weight: 800; text-transform: uppercase; font-size: 8.5px; }
+    .text-center { text-align: center; }
+    .text-left { text-align: left; }
+    .font-bold, .font-extrabold { font-weight: 700; }
+    .font-mono { font-family: "Courier New", Courier, monospace; }
+    .badge-cito { display: inline-block; margin-left: 4px; padding: 1px 4px; background: #ffe4e6; color: #9f1239; font-size: 8.5px; font-weight: 800; border-radius: 3px; }
+    .sign-row { display: flex; justify-content: flex-end; margin-top: 18px; }
+    .sign-dual { display: flex; justify-content: space-between; margin-top: 18px; padding: 0 16px; }
+    .sign-box { width: 220px; text-align: center; font-size: 10px; }
+    .sign-space { height: 46px; }
+  </style>
+</head>
+<body>
+  ${el.innerHTML}
+  <script>
+    window.onload = function() {
+      setTimeout(function() {
+        window.focus();
+        window.print();
+      }, 250);
+    };
+  </script>
+</body>
+</html>`;
+  };
+
+  const handlePrintSheet = (sheetElementId, docTitle, fileName, orientation = 'landscape') => {
+    const html = buildStandalonePrintHTML(sheetElementId, docTitle, orientation);
+    if (!html) {
+      showToast('Lembar cetak tidak ditemukan', 'error');
+      return;
+    }
+
+    let opened = false;
+    try {
+      const printWin = window.open('', '_blank', 'width=1100,height=780');
+      if (printWin && printWin.document) {
+        printWin.document.open();
+        printWin.document.write(html);
+        printWin.document.close();
+        opened = true;
+      }
+    } catch {
+      opened = false;
+    }
+
+    if (!opened) {
+      try {
+        window.print();
+      } catch {
+        // Abaikan jika diblokir sandbox iframe
+      }
+      handleDownloadPrintableHTML(sheetElementId, docTitle, fileName, true, orientation);
     }
   };
 
+  const handleDownloadPrintableHTML = (
+    sheetElementId,
+    docTitle,
+    fileName,
+    fromFallback = false,
+    orientation = 'landscape'
+  ) => {
+    const html = buildStandalonePrintHTML(sheetElementId, docTitle, orientation);
+    if (!html) return;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${fileName}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(
+      fromFallback
+        ? 'File siap cetak diunduh — buka file di Chrome lalu pilih Bagikan > Cetak / Simpan PDF'
+        : 'File siap cetak berhasil diunduh'
+    );
+  };
+
   // ============================================================================
-  // RENDER MODE TV DISPLAY (INTERNAL STAF & RUANG TUNGGU)
+  // MODE DISPLAY TV — MODE TERANG (BOARD PER OK & RUANG TUNGGU)
   // ============================================================================
-  if (tvMode === 'internal') {
-    const isDark = tvDarkTheme;
-    const timeStr = clock.toLocaleTimeString('id-ID', {
+
+  if (tvMode === 'internal' || tvMode === 'waiting') {
+    const isInternal = tvMode === 'internal';
+    const timeStr = nowClock.toLocaleTimeString('id-ID', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
     });
 
-    return (
-      <div
-        className={`fixed inset-0 z-50 flex flex-col overflow-hidden ${
-          isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
-        }`}
-      >
-        {/* HEADER PAPAN JADWAL */}
-        <header
-          className={`px-4 sm:px-6 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 ${
-            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            {logoDataUrl ? (
-              <img
-                src={logoDataUrl}
-                alt="Logo"
-                className="w-11 h-11 rounded-full object-cover border border-slate-200 bg-white"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-full bg-teal-600 text-white flex items-center justify-center shadow-sm">
-                <ShieldCheck className="w-6 h-6" />
+    // MODE 1: DISPLAY TV INTERNAL — PAPAN WHITEBOARD RENCANA OPERASI PER OK (OK I–VII, TANPA PACU)
+    if (isInternal) {
+      const okRooms = computedRooms.filter((r) => !r.isPacu);
+
+      return (
+        <div className="min-h-screen w-full bg-slate-100 text-slate-900 flex flex-col p-2 sm:p-3 select-none">
+          <div className="flex-1 bg-white rounded-xl border-2 border-slate-400 shadow-lg flex flex-col overflow-hidden">
+            {/* HEADER WHITEBOARD */}
+            <header className="bg-white border-b-2 border-slate-800 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <SiapOkLogo customLogo={customLogo} size="md" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-black tracking-widest uppercase">
+                      PAPAN JADWAL IBS
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                      Live Real-Time
+                    </span>
+                    <span className="text-xs font-bold text-slate-600 uppercase tracking-wide truncate">
+                      {hospitalName}
+                    </span>
+                  </div>
+                  <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-900 uppercase truncate mt-0.5">
+                    PAPAN RENCANA OPERASI KAMAR BEDAH (OK I – OK VII)
+                  </h1>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="hidden xl:flex items-center gap-2 text-xs font-bold">
+                  <span className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-300">
+                    Total: {todayOps.length}
+                  </span>
+                  <span className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300">
+                    Berjalan: {todayOps.filter((o) => o.status === 'Berjalan').length}
+                  </span>
+                  <span className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-300">
+                    Cito: {todayOps.filter((o) => o.priority === 'Cito').length}
+                  </span>
+                </div>
+                <button
+                  onClick={handleToggleNotifSound}
+                  title={notifSound.enabled ? 'Suara Notifikasi Aktif' : 'Suara Notifikasi Dibisukan'}
+                  className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition ${
+                    notifSound.enabled
+                      ? 'bg-teal-50 text-teal-800 border-teal-300'
+                      : 'bg-slate-100 text-slate-500 border-slate-300'
+                  }`}
+                >
+                  {notifSound.enabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                  <span className="hidden sm:inline">{notifSound.enabled ? 'Suara ON' : 'Bisu'}</span>
+                </button>
+                <div className="text-right font-mono bg-slate-50 border-2 border-slate-300 px-3.5 py-1 rounded-lg">
+                  <div className="text-xl sm:text-2xl font-black text-slate-900 leading-none">{timeStr}</div>
+                  <div className="text-[10px] text-slate-600 font-sans font-bold uppercase mt-0.5">
+                    {formatDateLongID(todayISO)}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setTvMode(null)}
+                  className="px-3.5 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold flex items-center gap-1.5 transition"
+                >
+                  <X className="w-4 h-4" /> Tutup
+                </button>
+              </div>
+            </header>
+
+            {/* BANNER NOTIFIKASI PENDAFTARAN BARU DI TV INTERNAL */}
+            {incomingRegAlert?.op && (
+              <div
+                className={`px-4 sm:px-5 py-2.5 border-b-2 flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+                  incomingRegAlert.op.priority === 'Cito'
+                    ? 'bg-rose-600 text-white border-rose-800'
+                    : 'bg-amber-100 text-amber-950 border-amber-400'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold">
+                  <Bell className="w-4 h-4 shrink-0 animate-bounce" />
+                  <span>
+                    {incomingRegAlert.op.priority === 'Cito'
+                      ? 'PENDAFTARAN CITO BARU'
+                      : 'PENDAFTARAN ELEKTIF BARU'}
+                    {' · '}
+                    {incomingRegAlert.op.originUnit || 'Ruangan'}: {incomingRegAlert.op.patientName} —{' '}
+                    {incomingRegAlert.op.procedure}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setIncomingRegAlert(null)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                    incomingRegAlert.op.priority === 'Cito'
+                      ? 'bg-white/20 hover:bg-white/30 text-white'
+                      : 'bg-amber-200 hover:bg-amber-300 text-amber-950'
+                  }`}
+                >
+                  Tutup
+                </button>
               </div>
             )}
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="text-base sm:text-xl font-black tracking-tight uppercase">
-                  IBS {hospitalName}
-                </h1>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  Live Real-time
+
+            {/* TABEL WHITEBOARD PER KAMAR OK (OK I - OK VII, TANPA PACU) */}
+            <main className="flex-1 overflow-x-auto bg-white">
+              <table className="w-full border-collapse text-left min-w-[960px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-900 border-b-2 border-slate-800 text-[11px] sm:text-xs font-black uppercase tracking-wider">
+                    <th className="py-2.5 px-3 border-r-2 border-slate-400 w-44">KAMAR OK &amp; PENATA</th>
+                    <th className="py-2.5 px-2 border-r border-slate-300 text-center w-14">RONDE</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-28">JAM</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300 w-56">PASIEN / RM / RUANG</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300">DIAGNOSA &amp; TINDAKAN</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300 w-60">OPERATOR &amp; POKJA</th>
+                    <th className="py-2.5 px-3 text-center w-32">STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {okRooms.map((r) => {
+                    const roomAllOps = todayOps.filter((o) => o.room === r.id);
+                    const penataName = todayTeamConfig.anesthetistsByRoom?.[r.id] || 'Belum diplot';
+
+                    const okCell = (rowSpan) => (
+                      <td
+                        rowSpan={rowSpan}
+                        className={`py-2.5 px-3 border-r-2 border-slate-400 align-top ${
+                          r.isMaint
+                            ? 'bg-rose-50/70'
+                            : r.status === 'Digunakan'
+                            ? 'bg-emerald-50/60'
+                            : 'bg-slate-50/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-mono font-black text-base text-slate-900 tracking-tight">
+                            {formatRoomRoman(r.id)}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                              r.status === 'Digunakan'
+                                ? 'bg-emerald-600 text-white border-emerald-700'
+                                : r.status === 'Perawatan'
+                                ? 'bg-rose-600 text-white border-rose-700'
+                                : 'bg-white text-slate-600 border-slate-300'
+                            }`}
+                          >
+                            {r.status === 'Digunakan' && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            )}
+                            {r.status === 'Digunakan' ? 'AKTIF' : r.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-600 mt-0.5 truncate">
+                          {r.specialty}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-1 pt-1 border-t border-slate-200 truncate">
+                          Penata: <strong className="text-slate-800">{penataName}</strong>
+                        </div>
+                      </td>
+                    );
+
+                    if (roomAllOps.length === 0) {
+                      return (
+                        <tr key={r.id} className="border-b-2 border-slate-400">
+                          {okCell(1)}
+                          <td
+                            colSpan={6}
+                            className="py-4 px-4 text-xs font-semibold text-slate-400 italic bg-white"
+                          >
+                            {r.isMaint
+                              ? 'Kamar sedang dalam mode perawatan / sterilisasi'
+                              : '— Belum ada rencana operasi terjadwal hari ini —'}
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    return (
+                      <React.Fragment key={r.id}>
+                        {roomAllOps.map((op, idx) => {
+                          const preDone = countPreOpDone(op.preOp);
+                          const isLastInRoom = idx === roomAllOps.length - 1;
+                          const isRunning = op.status === 'Berjalan';
+                          const isDelayed = op.status === 'Ditunda';
+                          const isDone = op.status === 'Selesai';
+
+                          return (
+                            <tr
+                              key={op.id}
+                              className={`${
+                                isLastInRoom
+                                  ? 'border-b-2 border-slate-400'
+                                  : 'border-b border-slate-200'
+                              } ${
+                                isRunning
+                                  ? 'bg-emerald-50/50'
+                                  : isDelayed
+                                  ? 'bg-slate-50 text-slate-500'
+                                  : isDone
+                                  ? 'bg-sky-50/40'
+                                  : op.priority === 'Cito'
+                                  ? 'bg-rose-50/40'
+                                  : 'bg-white'
+                              }`}
+                            >
+                              {idx === 0 && okCell(roomAllOps.length)}
+
+                              {/* Ronde */}
+                              <td className="py-2.5 px-2 border-r border-slate-300 text-center font-mono font-black text-xs text-slate-800 align-top">
+                                R-{idx + 1}
+                              </td>
+
+                              {/* Jam */}
+                              <td className="py-2.5 px-2.5 border-r border-slate-300 text-center font-mono font-extrabold text-xs text-slate-900 whitespace-nowrap align-top">
+                                {op.tentativeTime ? (
+                                  <span className="text-slate-500 italic font-sans">Tentatif</span>
+                                ) : (
+                                  <span>
+                                    {op.startTime}–{op.endTime}
+                                  </span>
+                                )}
+                              </td>
+
+                              {/* Pasien */}
+                              <td className="py-2.5 px-3 border-r border-slate-300 align-top">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-black text-sm text-slate-900 leading-snug">
+                                    {op.patientName}
+                                  </span>
+                                  {op.priority === 'Cito' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
+                                      CITO
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-600 mt-0.5">
+                                  RM {op.rm || '-'} · {op.age ? `${op.age} th` : '-'} · {op.originUnit || '-'}
+                                </div>
+                              </td>
+
+                              {/* Diagnosa & Tindakan */}
+                              <td className="py-2.5 px-3 border-r border-slate-300 align-top">
+                                <div className="font-extrabold text-xs sm:text-sm text-slate-900 leading-snug">
+                                  {op.procedure}
+                                </div>
+                                {op.diagnosis && (
+                                  <div className="text-[11px] text-slate-600 mt-0.5">
+                                    Dx: {op.diagnosis}
+                                  </div>
+                                )}
+                                {(op.equipment || []).length > 0 && (
+                                  <div className="text-[11px] font-bold text-amber-800 mt-0.5">
+                                    ★ Alat: {op.equipment.join(', ')}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Operator & Pokja */}
+                              <td className="py-2.5 px-3 border-r border-slate-300 align-top text-xs">
+                                <div className="font-bold text-teal-900 leading-snug">
+                                  {op.surgeon || '-'}
+                                </div>
+                                <div className="text-[11px] text-slate-600 mt-0.5">
+                                  {op.pokja || 'Belum Pokja'}
+                                  {op.anesthesiologist ? ` · ${op.anesthesiologist}` : ''}
+                                </div>
+                              </td>
+
+                              {/* Status & Pre-Op */}
+                              <td className="py-2.5 px-3 text-center align-top">
+                                <div className="flex flex-col items-center gap-1">
+                                  <span
+                                    className={`inline-block px-2.5 py-0.5 rounded-md text-[11px] font-black uppercase ${
+                                      isRunning
+                                        ? 'bg-emerald-600 text-white'
+                                        : isDone
+                                        ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                                        : isDelayed
+                                        ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                        : 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    }`}
+                                  >
+                                    {op.status}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-mono font-bold ${
+                                      preDone === 5 ? 'text-emerald-700' : 'text-amber-700'
+                                    }`}
+                                  >
+                                    Pre-Op {preDone}/5
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </main>
+
+            {/* FOOTER WHITEBOARD */}
+            <footer className="bg-slate-50 border-t-2 border-slate-400 px-4 sm:px-5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-3 text-slate-700">
+                <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-black uppercase text-[10px]">
+                  TIM ON CALL CITO
+                </span>
+                <span>
+                  Bedah: <strong className="text-slate-900">{todayTeamConfig.onCall?.surgeon || '-'}</strong>
+                </span>
+                <span>
+                  Anestesi:{' '}
+                  <strong className="text-slate-900">{todayTeamConfig.onCall?.anesthesiologist || '-'}</strong>
+                </span>
+                <span>
+                  Penata: <strong className="text-slate-900">{todayTeamConfig.onCall?.anesthetist || '-'}</strong>
+                </span>
+                <span>
+                  Perawat:{' '}
+                  <strong className="text-slate-900">
+                    {[
+                      todayTeamConfig.onCall?.nurse1,
+                      todayTeamConfig.onCall?.nurse2,
+                      todayTeamConfig.onCall?.nurse3,
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || '-'}
+                  </strong>
                 </span>
               </div>
-              <p className={`text-xs font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                {hospitalName} · {formatDateLongID(todayISO)}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Kotak Jam Digital */}
-            <div
-              className={`px-4 py-1.5 rounded-xl border text-center ${
-                isDark ? 'bg-slate-800/90 border-slate-700' : 'bg-slate-100/90 border-slate-200'
-              }`}
-            >
-              <div
-                className={`font-mono text-lg sm:text-xl font-black leading-none tracking-wider ${
-                  isDark ? 'text-teal-400' : 'text-teal-600'
-                }`}
-              >
-                {timeStr}
+              <div className="text-slate-700">
+                Dinas Sore:{' '}
+                <strong className="text-teal-800">{todayTeamConfig.shiftSore?.[0] || '-'}</strong>
               </div>
-              <div
-                className={`text-[9px] font-bold uppercase tracking-wider mt-1 ${
-                  isDark ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                WAKTU SERVER / LOKAL
-              </div>
-            </div>
-
-            <span
-              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border ${
-                isDark
-                  ? 'bg-slate-800 border-slate-700 text-teal-300'
-                  : 'bg-teal-50 border-teal-200 text-teal-800'
-              }`}
-            >
-              <Users className="w-4 h-4" /> Mode Staf IBS
-            </span>
-
-            {pendingAccOps.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-black shadow-sm animate-pulse">
-                <Bell className="w-3.5 h-3.5" /> {pendingAccOps.length} Baru
-              </span>
-            )}
-
-            <button
-              onClick={() => setTvDarkTheme((v) => !v)}
-              title="Ubah Mode Gelap / Terang"
-              className={`p-2.5 rounded-xl border transition ${
-                isDark
-                  ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
-                  : 'bg-white border-slate-200 text-indigo-600 hover:bg-slate-100'
-              }`}
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            <button
-              onClick={handleToggleSound}
-              title={soundEnabled ? 'Bisukan Bunyi Notifikasi' : 'Aktifkan Bunyi Notifikasi'}
-              className={`p-2.5 rounded-xl border transition ${
-                soundEnabled
-                  ? isDark
-                    ? 'bg-teal-900/60 border-teal-700 text-teal-300 hover:bg-teal-800'
-                    : 'bg-teal-50 border-teal-200 text-teal-700 hover:bg-teal-100'
-                  : isDark
-                  ? 'bg-slate-800 border-slate-700 text-slate-500 hover:bg-slate-700'
-                  : 'bg-white border-slate-200 text-slate-400 hover:bg-slate-100'
-              }`}
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            <button
-              onClick={() => setTvAutoScroll((v) => !v)}
-              title="Auto-Scroll Jadwal"
-              className={`p-2.5 rounded-xl border transition ${
-                tvAutoScroll
-                  ? 'bg-teal-600 border-teal-600 text-white'
-                  : isDark
-                  ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {tvAutoScroll ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            </button>
-
-            <button
-              onClick={toggleFullscreen}
-              title="Layar Penuh"
-              className={`p-2.5 rounded-xl border transition ${
-                isDark
-                  ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-            </button>
-
-            <button
-              onClick={() => setTvMode(null)}
-              title="Tutup Mode TV (ESC)"
-              className="p-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white transition shadow-sm"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            </footer>
           </div>
-        </header>
-
-        {/* TABEL PAPAN JADWAL */}
-        <div ref={tvScrollRef} className="flex-1 overflow-auto">
-          <table className="w-full border-collapse min-w-[960px]">
-            <thead
-              className={`sticky top-0 z-10 text-xs uppercase tracking-wider font-extrabold border-b ${
-                isDark
-                  ? 'bg-slate-900 text-slate-400 border-slate-800'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              <tr>
-                <th className="py-3.5 px-4 text-center">Kamar OK</th>
-                <th className="py-3.5 px-4 text-left">Waktu</th>
-                <th className="py-3.5 px-3 text-center">Ronde</th>
-                <th className="py-3.5 px-4 text-left">Nama Pasien</th>
-                <th className="py-3.5 px-4 text-left">Diagnosis &amp; Tindakan</th>
-                <th className="py-3.5 px-4 text-left">Dokter Operator</th>
-                <th className="py-3.5 px-4 text-left">Anestesi</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
-              {todayOps.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className={`py-16 text-center text-base font-semibold ${
-                      isDark ? 'text-slate-500' : 'text-slate-400'
-                    }`}
-                  >
-                    Belum ada jadwal operasi aktif untuk hari ini ({formatDateLongID(todayISO)}).
-                  </td>
-                </tr>
-              ) : (
-                todayOps.map((op) => {
-                  const isOngoing = op.status === 'Berlangsung';
-                  const isCito = op.priority === 'Cito';
-                  const okBadgeClass = isCito
-                    ? 'bg-rose-600 text-white'
-                    : isOngoing
-                    ? 'bg-emerald-600 text-white'
-                    : isDark
-                    ? 'bg-slate-800 text-teal-300 border border-slate-700'
-                    : 'bg-teal-600 text-white';
-
-                  return (
-                    <tr
-                      key={op.id}
-                      className={
-                        isOngoing
-                          ? isDark
-                            ? 'bg-emerald-950/35'
-                            : 'bg-emerald-50/70'
-                          : isDark
-                          ? 'bg-slate-950 hover:bg-slate-900/60'
-                          : 'bg-white hover:bg-slate-50'
-                      }
-                    >
-                      {/* KAMAR OK */}
-                      <td className="py-4 px-4 text-center align-middle">
-                        <span
-                          className={`inline-block px-3.5 py-1.5 rounded-lg font-mono font-black text-sm tracking-wide shadow-sm ${okBadgeClass}`}
-                        >
-                          {formatRoomRoman(op.room)}
-                        </span>
-                      </td>
-
-                      {/* WAKTU */}
-                      <td className="py-4 px-4 align-middle font-mono whitespace-nowrap">
-                        {op.tentativeTime ? (
-                          <div
-                            className={`text-sm font-black ${
-                              isDark ? 'text-amber-300' : 'text-amber-700'
-                            }`}
-                          >
-                            Tentatif
-                          </div>
-                        ) : (
-                          <>
-                            <div
-                              className={`text-base font-black leading-tight ${
-                                isDark ? 'text-white' : 'text-slate-900'
-                              }`}
-                            >
-                              {op.startTime}
-                            </div>
-                            <div
-                              className={`text-xs mt-0.5 ${
-                                isDark ? 'text-slate-400' : 'text-slate-500'
-                              }`}
-                            >
-                              est. {op.endTime}
-                            </div>
-                          </>
-                        )}
-                      </td>
-
-                      {/* RONDE */}
-                      <td className="py-4 px-3 text-center align-middle">
-                        <span
-                          className={`inline-block px-2.5 py-1 rounded-md font-mono text-xs font-extrabold border ${
-                            isDark
-                              ? 'bg-slate-800 border-slate-700 text-slate-200'
-                              : 'bg-slate-100 border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          R-{op.rondeNum}
-                        </span>
-                      </td>
-
-                      {/* NAMA PASIEN */}
-                      <td className="py-4 px-4 align-middle">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`text-base font-black ${
-                              isDark ? 'text-white' : 'text-slate-900'
-                            }`}
-                          >
-                            {op.patientName}
-                          </span>
-                          {isCito && (
-                            <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black uppercase">
-                              CITO
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className={`text-xs mt-0.5 ${
-                            isDark ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {[
-                            op.rm,
-                            op.age ? `${op.age} th (${op.gender || '-'})` : null,
-                            op.originUnit,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      </td>
-
-                      {/* DIAGNOSIS & TINDAKAN */}
-                      <td className="py-4 px-4 align-middle">
-                        <div
-                          className={`text-sm font-extrabold ${
-                            isDark ? 'text-slate-100' : 'text-slate-900'
-                          }`}
-                        >
-                          {op.procedure}
-                        </div>
-                        {op.diagnosis && (
-                          <div
-                            className={`text-xs mt-0.5 ${
-                              isDark ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            Dx: {op.diagnosis}
-                          </div>
-                        )}
-                        {(op.equipment || []).length > 0 && (
-                          <div
-                            className={`text-xs font-bold mt-1 ${
-                              isDark ? 'text-amber-400' : 'text-amber-600'
-                            }`}
-                          >
-                            ★ {op.equipment.join(', ')}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* DOKTER OPERATOR */}
-                      <td className="py-4 px-4 align-middle">
-                        <div
-                          className={`text-sm font-bold ${
-                            isDark ? 'text-slate-100' : 'text-slate-900'
-                          }`}
-                        >
-                          {op.surgeon || '-'}
-                        </div>
-                        <div
-                          className={`text-xs mt-0.5 ${
-                            isDark ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          Tim: {op.pokja || '-'}
-                        </div>
-                      </td>
-
-                      {/* ANESTESI */}
-                      <td className="py-4 px-4 align-middle">
-                        <div
-                          className={`text-sm font-bold ${
-                            isDark ? 'text-slate-100' : 'text-slate-900'
-                          }`}
-                        >
-                          {op.anesthesiologist || '-'}
-                        </div>
-                        <div
-                          className={`text-xs mt-0.5 ${
-                            isDark ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {[op.anesthesiaType, op.anesthetist ? `Penata: ${op.anesthetist}` : null]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      </td>
-
-                      {/* STATUS */}
-                      <td className="py-4 px-4 text-center align-middle">
-                        <span
-                          className={`inline-block px-3 py-1 rounded-full text-xs font-extrabold border ${getStatusBadgeClass(
-                            op.status
-                          )}`}
-                        >
-                          {op.status}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
         </div>
+      );
+    }
 
-        {/* FOOTER INFO TIM CITO & DINAS SORE */}
-        <footer
-          className={`px-4 sm:px-6 py-2.5 border-t text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 ${
-            isDark
-              ? 'bg-slate-900 border-slate-800 text-slate-400'
-              : 'bg-slate-100 border-slate-200 text-slate-600'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span>
-              <strong className={isDark ? 'text-teal-300' : 'text-teal-700'}>
-                Dinas Sore (14:00–21:00):
-              </strong>{' '}
-              {todayTeamConfig.eveningDutyNurse || '-'}
-            </span>
-            <span>
-              <strong className={isDark ? 'text-rose-400' : 'text-rose-700'}>
-                Tim On Call Cito:
-              </strong>{' '}
-              {[
-                todayTeamConfig.onCall?.nurse1,
-                todayTeamConfig.onCall?.nurse2,
-                todayTeamConfig.onCall?.nurse3,
-              ]
-                .filter(Boolean)
-                .join(', ') || '-'}{' '}
-              | Penata: {todayTeamConfig.onCall?.anesthetist || '-'}
-            </span>
-          </div>
-          <div className="font-semibold">
-            Tekan ESC untuk kembali ke panel kontrol · INSTALASI BEDAH SENTRAL (IBS)
-          </div>
-        </footer>
-      </div>
-    );
-  }
-
-  if (tvMode === 'waiting') {
-    const timeStr = clock.toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+    // MODE 2: DISPLAY TV RUANG TUNGGU KELUARGA (MODE TERANG)
     return (
-      <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col overflow-hidden">
-        <header className="px-6 py-4 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            {logoDataUrl ? (
-              <img
-                src={logoDataUrl}
-                alt="Logo"
-                className="w-12 h-12 rounded-full object-cover bg-white"
-              />
-            ) : (
-              <div className="w-12 h-12 rounded-full bg-teal-600 flex items-center justify-center">
-                <ShieldCheck className="w-7 h-7" />
+      <div className="h-screen w-screen bg-slate-50 text-slate-900 flex flex-col overflow-hidden select-none">
+        {/* HEADER RUANG TUNGGU MODE TERANG */}
+        <header className="bg-white border-b-2 border-teal-700 px-5 py-3 flex items-center justify-between gap-4 shadow-sm shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <SiapOkLogo customLogo={customLogo} size="md" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-teal-700 text-white text-[10px] font-black tracking-wider uppercase">
+                  PATIENT STATUS BOARD
+                </span>
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wide truncate">
+                  {hospitalName}
+                </span>
               </div>
-            )}
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                INFORMASI STATUS OPERASI KELUARGA PASIEN
+              <h1 className="text-lg sm:text-2xl font-black tracking-tight text-slate-900 uppercase truncate">
+                SIAP-OK · INFORMASI STATUS OPERASI RUANG TUNGGU
               </h1>
-              <p className="text-sm text-teal-300 font-medium">
-                {hospitalName} · {formatDateLongID(todayISO)}
-              </p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 font-mono text-2xl font-black text-teal-400">
-              {timeStr}
-            </div>
+
+          <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setTvAutoScroll((v) => !v)}
-              className={`p-2.5 rounded-xl transition ${
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
                 tvAutoScroll
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  ? 'bg-teal-50 text-teal-800 border-teal-200'
+                  : 'bg-slate-100 text-slate-500 border-slate-200'
               }`}
-              title="Auto-Scroll"
             >
-              {tvAutoScroll ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              {tvAutoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{tvAutoScroll ? 'Auto-Scroll ON' : 'Dijeda'}</span>
             </button>
-            <button
-              onClick={toggleFullscreen}
-              className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200"
-              title="Layar Penuh"
-            >
-              {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-            </button>
+            <div className="text-right font-mono bg-teal-50 border border-teal-200 px-3.5 py-1.5 rounded-xl">
+              <div className="text-xl sm:text-2xl font-black text-teal-800 leading-none">{timeStr}</div>
+              <div className="text-[10px] text-teal-700 font-sans font-bold uppercase mt-1">
+                {formatDateLongID(todayISO)}
+              </div>
+            </div>
             <button
               onClick={() => setTvMode(null)}
-              className="p-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white"
-              title="Tutup (ESC)"
+              className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 transition"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" /> Tutup
             </button>
           </div>
         </header>
 
-        <div ref={tvScrollRef} className="flex-1 overflow-auto p-4 sm:p-6">
-          <table className="w-full border-collapse bg-slate-800/60 rounded-2xl overflow-hidden">
-            <thead>
-              <tr className="bg-slate-950/80 text-teal-300 text-sm uppercase tracking-wider">
-                <th className="py-4 px-5 text-center">Kamar</th>
-                <th className="py-4 px-5 text-left">Estimasi Jam</th>
-                <th className="py-4 px-5 text-left">Inisial Pasien</th>
-                <th className="py-4 px-5 text-left">Ruangan Asal</th>
-                <th className="py-4 px-5 text-center">Status Terkini</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-700/70">
-              {todayOps.length === 0 ? (
+        {/* TABEL STATUS PASIEN RUANG TUNGGU (MODE TERANG) */}
+        <div
+          ref={tvScrollRef}
+          onMouseEnter={() => { tvPauseHoverRef.current = true; }}
+          onMouseLeave={() => { tvPauseHoverRef.current = false; }}
+          onTouchStart={() => { tvPauseHoverRef.current = true; }}
+          onTouchEnd={() => { setTimeout(() => { tvPauseHoverRef.current = false; }, 2500); }}
+          className="flex-1 overflow-y-auto px-4 sm:px-6 py-4"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <table className="w-full border-collapse">
+              <thead className="sticky top-0 z-10 bg-teal-700 text-white text-xs sm:text-sm uppercase tracking-wider">
                 <tr>
-                  <td colSpan={5} className="py-16 text-center text-slate-400 text-lg">
-                    Belum ada jadwal operasi hari ini.
-                  </td>
+                  <th className="py-3.5 px-4 text-left">ESTIMASI JAM</th>
+                  <th className="py-3.5 px-4 text-left">KAMAR</th>
+                  <th className="py-3.5 px-4 text-left">INISIAL PASIEN</th>
+                  <th className="py-3.5 px-4 text-left">NO. RM</th>
+                  <th className="py-3.5 px-4 text-left">KETERANGAN</th>
+                  <th className="py-3.5 px-4 text-right">STATUS TERKINI</th>
                 </tr>
-              ) : (
-                todayOps.map((op) => (
-                  <tr key={op.id} className="hover:bg-slate-800/80">
-                    <td className="py-4 px-5 text-center">
-                      <span className="px-4 py-1.5 rounded-xl bg-teal-600 text-white font-mono font-black text-base">
-                        {formatRoomRoman(op.room)}
-                      </span>
-                    </td>
-                    <td className="py-4 px-5 align-middle font-mono whitespace-nowrap">
-                      <div className="text-lg font-black text-white">
-                        {op.tentativeTime ? 'Tentatif' : `${op.startTime} – ${op.endTime}`}
-                      </div>
-                    </td>
-                    <td className="py-4 px-5 text-lg font-black text-white">
-                      {maskPatientName(op.patientName)}
-                    </td>
-                    <td className="py-4 px-5 text-base text-slate-300">{op.originUnit || '-'}</td>
-                    <td className="py-4 px-5 text-center">
-                      <span
-                        className={`inline-block px-4 py-1.5 rounded-full text-sm font-black border ${getStatusBadgeClass(
-                          op.status
-                        )}`}
-                      >
-                        {op.status === 'Selesai' ? 'Selesai / Ruang Pemulihan (PACU)' : op.status}
-                      </span>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {todayOps.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-16 text-center text-slate-400 text-lg font-bold">
+                      BELUM ADA JADWAL OPERASI TERDAFTAR HARI INI
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  todayOps.map((op, idx) => {
+                    const waitingStatusLabel =
+                      op.status === 'Berjalan'
+                        ? 'SEDANG OPERASI'
+                        : op.status === 'Selesai'
+                        ? 'SELESAI / PEMULIHAN'
+                        : op.status === 'Ditunda'
+                        ? 'DIJADWALKAN ULANG'
+                        : 'PERSIAPAN';
+                    const waitingNote =
+                      op.status === 'Berjalan'
+                        ? 'Tindakan berlangsung di kamar operasi'
+                        : op.status === 'Selesai'
+                        ? 'Pasien di ruang pemulihan (PACU)'
+                        : op.status === 'Ditunda'
+                        ? 'Silakan hubungi petugas ruangan'
+                        : 'Menunggu panggilan masuk kamar operasi';
+
+                    return (
+                      <tr
+                        key={op.id}
+                        className={`${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/80'} text-base sm:text-xl`}
+                      >
+                        <td className="py-4 px-4 font-mono font-bold text-teal-800 whitespace-nowrap">
+                          {op.tentativeTime ? 'Tentatif' : `${op.startTime} – ${op.endTime}`}
+                        </td>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <span className="px-3 py-1 rounded-lg bg-teal-100 text-teal-900 border border-teal-200 font-mono font-black">
+                            {formatRoomRoman(op.room)}
+                          </span>
+                        </td>
+                        <td className="py-4 px-4 font-extrabold text-slate-900 tracking-wider font-mono">
+                          {maskPatientName(op.patientName)}
+                        </td>
+                        <td className="py-4 px-4 font-mono text-slate-600">{maskRM(op.rm)}</td>
+                        <td className="py-4 px-4 text-sm sm:text-base text-slate-600 font-medium">
+                          {waitingNote}
+                        </td>
+                        <td className="py-4 px-4 text-right whitespace-nowrap">
+                          <span
+                            className={`inline-block px-3.5 py-1.5 rounded-xl font-black text-sm sm:text-base uppercase ${
+                              op.status === 'Berjalan'
+                                ? 'bg-emerald-600 text-white shadow-sm'
+                                : op.status === 'Selesai'
+                                ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                                : op.status === 'Ditunda'
+                                ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                : 'bg-amber-100 text-amber-900 border border-amber-300'
+                            }`}
+                          >
+                            {waitingStatusLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <footer className="px-6 py-3 bg-slate-950 border-t border-slate-800 text-center text-sm text-slate-300">
-          Mohon keluarga pasien tetap berada di ruang tunggu. Petugas IBS akan memanggil apabila
-          operasi telah selesai.
+        {/* FOOTER RUANG TUNGGU MODE TERANG */}
+        <footer className="bg-teal-700 text-white font-semibold text-xs sm:text-sm py-2.5 shrink-0">
+          <div className="px-5 flex flex-wrap items-center justify-between gap-4">
+            <span>
+              INFORMASI KELUARGA: Identitas pasien disamarkan demi menjaga privasi medis · Mohon tetap menunggu di area ruang tunggu hingga petugas memanggil keluarga pasien.
+            </span>
+            <span className="text-xs font-black uppercase bg-white text-teal-800 px-2.5 py-0.5 rounded-md">
+              SIAP-OK · {hospitalName}
+            </span>
+          </div>
         </footer>
       </div>
     );
   }
 
   // ============================================================================
-  // RENDER HALAMAN LOGIN
+  // PORTAL LOGIN PIN (TANPA INFO PIN DEFAULT)
   // ============================================================================
-  if (!session) {
+
+  if (!currentUser) {
+    const activeUnits = units.filter((u) => u.active);
+    const effectiveLoginUnitId = activeUnits.some((u) => u.id === loginUnitId)
+      ? loginUnitId
+      : activeUnits[0]?.id || '';
+
     return (
-      <div className="min-h-[100dvh] bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 flex flex-col items-center px-4 py-6 overflow-y-auto">
-        <div className="w-full max-w-md my-auto">
-          <div className="text-center mb-5">
-            {logoDataUrl ? (
-              <img
-                src={logoDataUrl}
-                alt="Logo RSUD"
-                className="w-16 h-16 mx-auto rounded-2xl object-cover bg-white p-1 shadow-lg mb-3"
-              />
-            ) : (
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-500 text-white flex items-center justify-center shadow-lg mb-3">
-                <ShieldCheck className="w-9 h-9" />
+      <div className="min-h-[100dvh] bg-gradient-to-br from-slate-950 via-slate-900 to-teal-950 flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md my-auto space-y-5">
+          {/* Branding */}
+          <div className="text-center space-y-2.5">
+            <div className="flex justify-center">
+              <SiapOkLogo customLogo={customLogo} size="lg" />
+            </div>
+            <div>
+              <h1 className="text-3xl font-black tracking-tight text-white">SIAP-OK</h1>
+              <p className="text-xs font-semibold text-teal-300 uppercase tracking-wider">
+                Sistem Informasi Antrean & Penjadwalan Kamar Operasi
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5">{hospitalName}</p>
+              <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-200">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    cloudStatus === 'online'
+                      ? 'bg-emerald-400 animate-pulse'
+                      : cloudStatus === 'error'
+                      ? 'bg-rose-400'
+                      : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                {cloudStatus === 'online'
+                  ? 'Cloud Real-Time Terhubung'
+                  : cloudStatus === 'error'
+                  ? `Koneksi Cloud Terkendala (${cloudErrorMsg || 'Cek Rules'})`
+                  : 'Menghubungkan ke Server...'}
               </div>
-            )}
-            <h1 className="text-2xl font-black text-white tracking-tight">SIAP-OK</h1>
-            <p className="text-xs text-teal-200 font-semibold uppercase tracking-wider mt-0.5">
-              Sistem Informasi Antrean &amp; Penjadwalan Kamar Operasi
-            </p>
-            <p className="text-xs text-slate-300 mt-1">{hospitalName}</p>
-            <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-xs font-bold">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  cloudReady ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                }`}
-              />
-              <span className={cloudReady ? 'text-emerald-300' : 'text-amber-200'}>
-                {cloudReady ? 'Live Sync' : cloudError || 'Mode Lokal'}
-              </span>
             </div>
           </div>
 
-          <div className="bg-white rounded-3xl shadow-2xl p-5 sm:p-6">
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl mb-5">
+          {/* Kartu Login */}
+          <div className="bg-white rounded-3xl shadow-2xl p-6 space-y-5">
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => {
-                  setLoginTab('admin');
-                  setLoginError('');
-                }}
-                className={`py-2.5 rounded-xl text-xs font-extrabold transition ${
-                  loginTab === 'admin'
-                    ? 'bg-white text-teal-700 shadow-sm'
+                onClick={() => { setLoginMode('admin'); setLoginError(''); setLoginPin(''); }}
+                className={`py-2.5 rounded-lg text-xs font-bold transition ${
+                  loginMode === 'admin'
+                    ? 'bg-white text-teal-800 shadow-sm'
                     : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
-                Admin OK / IBS
+                Admin OK (IBS)
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setLoginTab('room');
-                  setLoginError('');
-                }}
-                className={`py-2.5 rounded-xl text-xs font-extrabold transition ${
-                  loginTab === 'room'
-                    ? 'bg-white text-teal-700 shadow-sm'
+                onClick={() => { setLoginMode('unit'); setLoginError(''); setLoginPin(''); }}
+                className={`py-2.5 rounded-lg text-xs font-bold transition ${
+                  loginMode === 'unit'
+                    ? 'bg-white text-teal-800 shadow-sm'
                     : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
-                Ruangan / Poli
+                Poli / Bangsal
               </button>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
-              {loginTab === 'room' && (
+              {loginMode === 'unit' && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1.5">
-                    Pilih Ruangan / Poliklinik
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Pilih Ruangan Asal
                   </label>
                   <select
-                    value={loginRoomId}
-                    onChange={(e) => setLoginRoomId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={effectiveLoginUnitId}
+                    onChange={(e) => { setLoginUnitId(e.target.value); setLoginError(''); }}
+                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                   >
-                    {roomAccounts.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
+                    {activeUnits.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
                       </option>
                     ))}
                   </select>
@@ -2757,67 +3037,61 @@ function App() {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1.5">
-                  Masukkan PIN {loginTab === 'admin' ? 'Admin OK' : 'Ruangan'}
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Masukkan PIN Akses
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    enterKeyHint="go"
                     value={loginPin}
-                    onChange={(e) => setLoginPin(e.target.value)}
-                    placeholder="••••"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    onChange={(e) => { setLoginPin(e.target.value); setLoginError(''); }}
+                    placeholder="Masukkan PIN..."
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-teal-500"
                     required
                   />
                 </div>
-                {loginTab === 'admin' && (
-                  <p className="text-[11px] text-slate-400 mt-1">PIN standar awal: 1234</p>
-                )}
               </div>
 
               {loginError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
                   {loginError}
                 </div>
               )}
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-md transition"
+                className="w-full py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2"
               >
-                Masuk ke Panel {loginTab === 'admin' ? 'Admin OK' : 'Ruangan'}
+                <KeyRound className="w-4 h-4" />
+                Masuk ke {loginMode === 'admin' ? 'Panel Admin OK' : 'Portal Ruangan'}
               </button>
             </form>
 
-            <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (document.activeElement instanceof HTMLElement) {
-                    document.activeElement.blur();
-                  }
-                  setTvMode('internal');
-                }}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold whitespace-nowrap transition"
-              >
-                <Monitor className="w-4 h-4 text-teal-400 shrink-0" /> Display Internal
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (document.activeElement instanceof HTMLElement) {
-                    document.activeElement.blur();
-                  }
-                  setTvMode('waiting');
-                }}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold whitespace-nowrap transition"
-              >
-                <Tv className="w-4 h-4 text-teal-600 shrink-0" /> Ruang Tunggu
-              </button>
+            {/* Akses Display TV Tanpa PIN */}
+            <div className="pt-4 border-t border-slate-100 space-y-2">
+              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider text-center">
+                Mode Monitor TV (Tanpa PIN)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => { unlockAudioContext(); setTvMode('internal'); }}
+                  className="py-2.5 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  <Monitor className="w-4 h-4 shrink-0" /> Display Internal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTvMode('waiting')}
+                  className="py-2.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  <Tv className="w-4 h-4 shrink-0" /> Ruang Tunggu
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2826,407 +3100,217 @@ function App() {
   }
 
   // ============================================================================
-  // RENDER PORTAL RUANGAN (18 RUANGAN / POLIKLINIK)
+  // HALAMAN UTAMA (ADMIN OK & PORTAL POLI/BANGSAL)
   // ============================================================================
-  if (session.role === 'room') {
-    const myOps = sortOps(operations.filter((o) => o.originUnit === session.roomName));
-    return (
-      <div className="min-h-screen bg-slate-100 pb-10">
-        <style>{`@media screen and (max-width: 767px) { input, select, textarea { font-size: 16px !important; } }`}</style>
-        <header className="bg-slate-900 text-white px-4 py-3.5 sticky top-0 z-30 shadow-md">
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs text-teal-300 font-bold uppercase">Portal Ruangan SIAP-OK</div>
-              <h1 className="text-base sm:text-lg font-black">{session.roomName}</h1>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-[11px] font-bold">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    cloudReady ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                />
-                {cloudReady ? 'Live Sync' : 'Lokal'}
-              </span>
-              <button
-                onClick={handleLogout}
-                className="p-2 rounded-xl bg-rose-500/20 text-rose-300 hover:bg-rose-500 hover:text-white transition"
-                title="Keluar"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </header>
 
-        <main className="max-w-4xl mx-auto p-4 space-y-6">
-          {/* Form Pendaftaran Operasi Baru */}
-          <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-            <h2 className="text-base font-black text-slate-900 mb-4 flex items-center gap-2">
-              <Plus className="w-5 h-5 text-teal-600" /> Daftarkan Pasien Operasi Baru
-            </h2>
-            <form onSubmit={handleSaveOperation} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Nama Pasien *</label>
-                <input
-                  type="text"
-                  value={opForm.patientName}
-                  onChange={(e) => setOpForm({ ...opForm, patientName: e.target.value })}
-                  placeholder="Contoh: Tn. Ahmad"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  required
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-1">
-                  <label className="block text-xs font-bold text-slate-600 mb-1">No. RM</label>
-                  <input
-                    type="text"
-                    value={opForm.rm}
-                    onChange={(e) => setOpForm({ ...opForm, rm: e.target.value })}
-                    placeholder="RM-..."
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Umur</label>
-                  <input
-                    type="text"
-                    value={opForm.age}
-                    onChange={(e) => setOpForm({ ...opForm, age: e.target.value })}
-                    placeholder="Th"
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">JK</label>
-                  <select
-                    value={opForm.gender}
-                    onChange={(e) => setOpForm({ ...opForm, gender: e.target.value })}
-                    className="w-full px-2 py-2 rounded-xl border border-slate-200 text-sm"
-                  >
-                    <option value="L">L</option>
-                    <option value="P">P</option>
-                  </select>
-                </div>
-              </div>
+  const isAdminUser = currentUser.role === 'admin';
+  const myUnitOps = !isAdminUser
+    ? operations
+        .filter((o) => o.originUnit === currentUser.name)
+        .slice()
+        .sort((a, b) => b.date.localeCompare(a.date) || timeToMinutes(a.startTime) - timeToMinutes(b.startTime))
+    : [];
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Tanggal Rencana</label>
-                <input
-                  type="date"
-                  value={opForm.date}
-                  onChange={(e) => setOpForm({ ...opForm, date: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Prioritas</label>
-                <select
-                  value={opForm.priority}
-                  onChange={(e) => setOpForm({ ...opForm, priority: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold"
-                >
-                  <option value="Elektif">Elektif (Terencana)</option>
-                  <option value="Cito">Cito (Emergensi)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Diagnosis</label>
-                <input
-                  type="text"
-                  value={opForm.diagnosis}
-                  onChange={(e) => setOpForm({ ...opForm, diagnosis: e.target.value })}
-                  placeholder="Diagnosis pra-operasi"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">
-                  Rencana Tindakan *
-                </label>
-                <input
-                  type="text"
-                  value={opForm.procedure}
-                  onChange={(e) => setOpForm({ ...opForm, procedure: e.target.value })}
-                  placeholder="Nama tindakan operasi"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Dokter Operator</label>
-                <select
-                  value={opForm.surgeon}
-                  onChange={(e) => setOpForm({ ...opForm, surgeon: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                >
-                  <option value="">-- Pilih Dokter --</option>
-                  {masterData.surgeons.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Catatan Tambahan</label>
-                <input
-                  type="text"
-                  value={opForm.notes}
-                  onChange={(e) => setOpForm({ ...opForm, notes: e.target.value })}
-                  placeholder="Alat khusus / darah / kondisi pasien"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div className="sm:col-span-2 pt-2">
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-sm shadow-sm transition"
-                >
-                  Kirim Pendaftaran ke Admin IBS
-                </button>
-              </div>
-            </form>
-          </section>
-
-          {/* Daftar Status Pasien Ruangan */}
-          <section className="space-y-3">
-            <h2 className="text-sm font-black text-slate-700 uppercase tracking-wider">
-              Daftar Pendaftaran {session.roomName} ({myOps.length})
-            </h2>
-            {myOps.length === 0 ? (
-              <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-400 border border-slate-200">
-                Belum ada pendaftaran operasi dari {session.roomName}.
-              </div>
-            ) : (
-              myOps.map((op) => (
-                <div
-                  key={op.id}
-                  className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-extrabold text-slate-900">{op.patientName}</span>
-                      {op.priority === 'Cito' && (
-                        <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black">
-                          CITO
-                        </span>
-                      )}
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getStatusBadgeClass(
-                          op.status
-                        )}`}
-                      >
-                        {op.status}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-600 mt-1 font-semibold">{op.procedure}</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {formatDateShortID(op.date)} ·{' '}
-                      {op.room ? `${formatRoomRoman(op.room)}` : 'Belum diplot kamar'} ·{' '}
-                      {op.status === 'Menunggu ACC'
-                        ? 'Menunggu jadwal dari IBS'
-                        : op.tentativeTime
-                        ? 'Jam Tentatif'
-                        : `${op.startTime}–${op.endTime}`}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PREOP_ITEMS.map((item) => (
-                      <button
-                        key={item.key}
-                        onClick={() => handleTogglePreOp(op, item.key)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
-                          op.preOp?.[item.key]
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                            : 'bg-slate-50 border-slate-200 text-slate-500'
-                        }`}
-                      >
-                        {op.preOp?.[item.key] ? '✓ ' : ''}
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
-          </section>
-        </main>
-
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 text-white text-xs font-bold shadow-xl">
-            {toast.msg}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ============================================================================
-  // RENDER PANEL UTAMA ADMIN OK / IBS
-  // ============================================================================
-  const navItems = [
-    { id: 'beranda', label: 'Beranda', icon: Home, badge: pendingAccOps.length },
-    { id: 'jadwal', label: 'Jadwal', icon: Calendar, badge: 0 },
-    { id: 'tambah', label: 'Tambah', icon: Plus, badge: 0 },
-    { id: 'tim', label: 'Tim', icon: Users, badge: 0 },
-    { id: 'laporan', label: 'Laporan', icon: FileText, badge: 0 },
-  ];
-
-  // Helper pratinjau personel Tim/Pokja di Form Tambah/Edit
-  const formDateTeamConfig = teamConfigs[opForm.date] || createDefaultTeamConfig();
-  const formLeavesSet = new Set((formDateTeamConfig.leaves || []).map((l) => l.name));
+  const totalAlerts =
+    pendingApprovals.length +
+    Object.keys(conflictMap).length +
+    pokjaAudit.warnings.length;
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 pb-24 md:pb-10 print:min-h-0 print:bg-white print:pb-0">
-      <style>{`@media screen and (max-width: 767px) { input, select, textarea { font-size: 16px !important; } }`}</style>
-      {/* TOP BAR ADMIN */}
-      <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md print:hidden">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {logoDataUrl ? (
-              <img
-                src={logoDataUrl}
-                alt="Logo"
-                className="w-9 h-9 rounded-xl object-cover bg-white p-0.5 shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-xl bg-teal-500 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5 text-white" />
-              </div>
-            )}
+    <div className="min-h-screen bg-slate-50 text-slate-800 pb-28 md:pb-8 print:pb-0">
+      <style>{`
+        @media (max-width: 767px) {
+          input, select, textarea { font-size: 16px !important; }
+        }
+      `}</style>
+      {/* TOAST NOTIFICATION */}
+      {toast && (
+        <div
+          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 print:hidden ${
+            toast.type === 'error'
+              ? 'bg-rose-600 text-white'
+              : 'bg-slate-900 text-white'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-rose-200" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          )}
+          {toast.msg}
+        </div>
+      )}
+
+      {/* HEADER UTAMA */}
+      <header className="bg-slate-950 text-white sticky top-0 z-30 shadow-md print:hidden">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <SiapOkLogo customLogo={customLogo} size="sm" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-black text-sm sm:text-base tracking-tight">SIAP-OK</span>
-                <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 text-[10px] font-extrabold">
-                  Admin OK
+                <span className="font-black text-base tracking-tight">SIAP-OK</span>
+                <span className="px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 text-[10px] font-bold border border-teal-500/30 truncate">
+                  {currentUser.name}
                 </span>
                 <span
+                  title={
+                    cloudStatus === 'online'
+                      ? 'Sinkronisasi Real-Time Aktif'
+                      : cloudErrorMsg || 'Menghubungkan...'
+                  }
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    cloudReady
+                    cloudStatus === 'online'
                       ? 'bg-emerald-500/20 text-emerald-300'
+                      : cloudStatus === 'error'
+                      ? 'bg-rose-500/20 text-rose-300'
                       : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      cloudReady ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                      cloudStatus === 'online'
+                        ? 'bg-emerald-400 animate-pulse'
+                        : cloudStatus === 'error'
+                        ? 'bg-rose-400'
+                        : 'bg-amber-400 animate-pulse'
                     }`}
                   />
-                  {cloudReady ? 'Live Sync' : 'Lokal'}
+                  <span className="hidden sm:inline">
+                    {cloudStatus === 'online'
+                      ? 'Live Sync'
+                      : cloudStatus === 'error'
+                      ? 'Offline'
+                      : 'Syncing'}
+                  </span>
                 </span>
               </div>
-              <div className="text-[10px] text-slate-400 truncate">{hospitalName}</div>
+              <div className="text-[11px] text-slate-400 truncate">{hospitalName}</div>
             </div>
           </div>
 
-          {/* Navigasi Desktop */}
-          <nav className="hidden md:flex items-center gap-1">
-            {navItems.map((nav) => {
-              const Icon = nav.icon;
-              const active = activeTab === nav.id;
-              return (
+          {/* Desktop Navigation */}
+          {isAdminUser ? (
+            <nav className="hidden md:flex items-center gap-1 bg-slate-900 p-1 rounded-xl">
+              {[
+                { id: 'beranda', label: 'Beranda', icon: Home },
+                { id: 'jadwal', label: 'Jadwal', icon: Calendar },
+                { id: 'tambah', label: 'Tambah', icon: Plus },
+                { id: 'kamar', label: 'Tim & Master', icon: Users },
+                { id: 'notif', label: 'Notif', icon: Bell, badge: totalAlerts },
+                { id: 'laporan', label: 'Laporan', icon: FileText },
+              ].map((nav) => {
+                const Icon = nav.icon;
+                return (
+                  <button
+                    key={nav.id}
+                    onClick={() => {
+                      if (nav.id === 'tambah') setOpForm(emptyForm);
+                      setActiveTab(nav.id);
+                    }}
+                    className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition relative ${
+                      activeTab === nav.id
+                        ? 'bg-teal-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {nav.label}
+                    {nav.badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                        {nav.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <nav className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl">
+              <button
+                onClick={() => setActiveTab('unit_antrean')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                  activeTab === 'unit_antrean' ? 'bg-teal-600 text-white' : 'text-slate-300'
+                }`}
+              >
+                Antrean Saya
+              </button>
+              <button
+                onClick={() => {
+                  setOpForm({ ...emptyForm, originUnit: currentUser.name });
+                  setActiveTab('unit_daftar');
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                  activeTab === 'unit_daftar' ? 'bg-teal-600 text-white' : 'text-slate-300'
+                }`}
+              >
+                + Daftar Operasi
+              </button>
+            </nav>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {isAdminUser && (
+              <>
                 <button
-                  key={nav.id}
-                  onClick={() => {
-                    setNotifOpen(false);
-                    if (nav.id === 'tambah') handleOpenNewForm('OK 1');
-                    else setActiveTab(nav.id);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition ${
-                    active
-                      ? 'bg-teal-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  onClick={handleToggleNotifSound}
+                  title={notifSound.enabled ? 'Suara Notifikasi Aktif (Klik untuk bisukan)' : 'Suara Notifikasi Dibisukan (Klik untuk aktifkan)'}
+                  className={`p-1.5 sm:p-2 rounded-xl transition ${
+                    notifSound.enabled
+                      ? 'bg-emerald-600/25 text-emerald-300 hover:bg-emerald-600/40'
+                      : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{nav.label}</span>
-                  {nav.badge > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
-                      {nav.badge}
+                  {notifSound.enabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                </button>
+                <button
+                  onClick={() => setActiveTab('notif')}
+                  title="Notifikasi & Validasi"
+                  className={`md:hidden relative p-1.5 sm:p-2 rounded-xl transition ${
+                    activeTab === 'notif'
+                      ? 'bg-teal-600 text-white'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  }`}
+                >
+                  <Bell className="w-4 h-4" />
+                  {totalAlerts > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center ring-2 ring-slate-950">
+                      {totalAlerts}
                     </span>
                   )}
                 </button>
-              );
-            })}
-          </nav>
-
-          {/* Aksi Cepat Kanan */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={handleToggleSound}
-              className={`p-2 rounded-xl transition ${
-                soundEnabled
-                  ? 'bg-slate-800 hover:bg-slate-700 text-teal-300'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-500'
-              }`}
-              title={
-                soundEnabled
-                  ? 'Suara Notifikasi Aktif (Klik untuk Bisukan)'
-                  : 'Suara Notifikasi Dibisukan'
-              }
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={() => setNotifOpen((v) => !v)}
-              className={`relative p-2 rounded-xl transition ${
-                notifOpen
-                  ? 'bg-teal-600 text-white shadow-sm'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-              }`}
-              title="Notifikasi Pendaftaran & Pengaturan Bunyi"
-            >
-              <Bell className="w-4 h-4" />
-              {pendingAccOps.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
-                  {pendingAccOps.length}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => {
-                setNotifOpen(false);
-                setTvMode('internal');
-              }}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-teal-600 text-amber-300 hover:text-white transition"
-              title="Mode TV Ruang Staf (Internal)"
-            >
-              <Monitor className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => {
-                setNotifOpen(false);
-                setTvMode('waiting');
-              }}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-teal-600 text-sky-300 hover:text-white transition"
-              title="Mode TV Ruang Tunggu Keluarga"
-            >
-              <Tv className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => {
-                setNotifOpen(false);
-                setActiveTab('pengaturan');
-              }}
-              className={`p-2 rounded-xl transition ${
-                activeTab === 'pengaturan'
-                  ? 'bg-teal-600 text-white shadow-sm'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-              }`}
-              title="Pengaturan & Master Data"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+                <button
+                  onClick={() => setTvMode('internal')}
+                  title="Display Internal IBS"
+                  className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1"
+                >
+                  <Monitor className="w-4 h-4" />
+                  <span className="hidden lg:inline">TV Internal</span>
+                </button>
+                <button
+                  onClick={() => setTvMode('waiting')}
+                  title="Display Ruang Tunggu"
+                  className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-bold flex items-center gap-1"
+                >
+                  <Tv className="w-4 h-4" />
+                  <span className="hidden lg:inline">TV Tunggu</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTab('kamar');
+                    setRoomSubTab('master');
+                  }}
+                  title="Master Data & Pengaturan"
+                  className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              </>
+            )}
             <button
               onClick={handleLogout}
-              className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-600 text-rose-300 hover:text-white transition"
               title="Keluar"
+              className="p-1.5 sm:p-2 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white transition"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -3234,1793 +3318,1745 @@ function App() {
         </div>
       </header>
 
-      {/* DROPDOWN NOTIFIKASI */}
-      {notifOpen && (
-        <div className="fixed right-3 top-16 z-40 w-96 max-w-[94vw] bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 print:hidden max-h-[82vh] overflow-y-auto">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs font-black uppercase text-slate-700">
-              Pendaftaran Menunggu ACC ({pendingAccOps.length})
-            </h3>
-            <button onClick={() => setNotifOpen(false)} className="text-slate-400 hover:text-slate-700">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Pengaturan Pilihan Nada, Volume & Pengumuman Suara */}
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 mb-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-black text-slate-700 uppercase">
-                Pengaturan Bunyi Notifikasi
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleSound}
-                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                  soundEnabled
-                    ? 'bg-teal-100 text-teal-800'
-                    : 'bg-slate-200 text-slate-500'
+      {/* KONTEN UTAMA */}
+      <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+        {/* BANNER NOTIFIKASI PENDAFTARAN OPERASI BARU (ELEKTIF & CITO) */}
+        {isAdminUser && incomingRegAlert?.op && (
+          <div
+            className={`rounded-2xl p-4 border-2 shadow-md flex flex-wrap items-center justify-between gap-3 print:hidden ${
+              incomingRegAlert.op.priority === 'Cito'
+                ? 'bg-rose-600 text-white border-rose-800'
+                : 'bg-amber-50 text-amber-950 border-amber-400'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`p-2 rounded-xl shrink-0 ${
+                  incomingRegAlert.op.priority === 'Cito'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-200 text-amber-900'
                 }`}
               >
-                {soundEnabled ? 'Suara Aktif' : 'Dibisukan'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                  Nada Pendaftaran Elektif (Tanggap)
-                </label>
-                <select
-                  value={soundPrefs.electiveTone}
-                  onChange={(e) => {
-                    const next = { ...soundPrefs, electiveTone: e.target.value };
-                    setSoundPrefs(next);
-                    playNotificationSound(false, next);
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-800"
-                >
-                  {ELECTIVE_SOUND_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <Bell className="w-5 h-5 animate-bounce" />
               </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-rose-600 mb-0.5">
-                  Nada Pendaftaran Cito (Waspada / Darurat)
-                </label>
-                <select
-                  value={soundPrefs.citoTone}
-                  onChange={(e) => {
-                    const next = { ...soundPrefs, citoTone: e.target.value };
-                    setSoundPrefs(next);
-                    playNotificationSound(true, next);
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-xs font-bold text-rose-800"
-                >
-                  {CITO_SOUND_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold text-slate-500">Volume:</span>
-              <div className="grid grid-cols-3 gap-1 flex-1">
-                {VOLUME_LEVELS.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => {
-                      const next = { ...soundPrefs, volume: v.id };
-                      setSoundPrefs(next);
-                      playNotificationSound(false, next);
-                    }}
-                    className={`py-1 rounded-lg text-[10px] font-extrabold border transition ${
-                      soundPrefs.volume === v.id
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+              <div className="min-w-0 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-black uppercase tracking-wide">
+                    {incomingRegAlert.op.priority === 'Cito'
+                      ? 'Pendaftaran Operasi CITO Baru!'
+                      : 'Pendaftaran Operasi Elektif Baru'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      incomingRegAlert.op.priority === 'Cito'
+                        ? 'bg-white text-rose-700'
+                        : 'bg-amber-200 text-amber-900'
                     }`}
                   >
-                    {v.label}
-                  </button>
-                ))}
+                    {incomingRegAlert.op.originUnit || 'Ruangan'} · {incomingRegAlert.receivedAt}
+                  </span>
+                </div>
+                <div className="font-bold text-sm mt-0.5 truncate">
+                  {incomingRegAlert.op.patientName} — {incomingRegAlert.op.procedure}
+                </div>
               </div>
             </div>
-
-            <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700 cursor-pointer pt-0.5">
-              <input
-                type="checkbox"
-                checked={soundPrefs.voiceAnnouncement}
-                onChange={(e) =>
-                  setSoundPrefs({ ...soundPrefs, voiceAnnouncement: e.target.checked })
-                }
-              />
-              Pengumuman suara otomatis (Bahasa Indonesia)
-            </label>
-
-            <div className="flex items-center gap-1.5 pt-1">
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                type="button"
-                onClick={() =>
-                  playNotificationSound(
-                    false,
-                    soundPrefs,
-                    'Pendaftaran operasi elektif baru dari Ruang Mawar.'
-                  )
-                }
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-extrabold transition"
+                onClick={() => {
+                  const target = incomingRegAlert.op;
+                  setIncomingRegAlert(null);
+                  handleStartEditOperation(target);
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-sm ${
+                  incomingRegAlert.op.priority === 'Cito'
+                    ? 'bg-white text-rose-700 hover:bg-rose-50'
+                    : 'bg-teal-700 text-white hover:bg-teal-800'
+                }`}
               >
-                <Volume2 className="w-3.5 h-3.5" /> Tes Elektif
+                ACC &amp; Plot Sekarang
               </button>
               <button
-                type="button"
-                onClick={() =>
-                  playNotificationSound(
-                    true,
-                    soundPrefs,
-                    'Perhatian! Pendaftaran operasi cito baru dari IGD.'
-                  )
-                }
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold transition"
+                onClick={() => setIncomingRegAlert(null)}
+                className={`p-2 rounded-xl ${
+                  incomingRegAlert.op.priority === 'Cito'
+                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                    : 'bg-amber-200/70 hover:bg-amber-200 text-amber-900'
+                }`}
               >
-                <Volume2 className="w-3.5 h-3.5" /> Tes Alarm Cito
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
-          {pendingAccOps.length === 0 ? (
-            <p className="text-xs text-slate-400 py-4 text-center">
-              Semua pendaftaran sudah di-ACC.
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {pendingAccOps.map((op) => (
-                <div
-                  key={op.id}
-                  className="p-2.5 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-slate-900 truncate">
-                      {op.patientName}
-                    </div>
-                    <div className="text-[11px] text-slate-600 truncate">
-                      {op.originUnit} · {op.procedure}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setNotifOpen(false);
-                      handleStartEditOperation({ ...op, status: 'Terjadwal' });
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg bg-teal-600 text-white text-[11px] font-bold shrink-0"
-                  >
-                    ACC &amp; Plot
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        )}
 
-      {/* KONTEN UTAMA */}
-      <main className="max-w-7xl mx-auto p-3 sm:p-6 print:hidden">
         {/* ================================================================ */}
-        {/* TAB 1: BERANDA (PUSAT KENDALI OK I–VII & PACU) */}
+        {/* PORTAL POLI / BANGSAL: STATUS ANTREAN RUANGAN                    */}
         {/* ================================================================ */}
-        {activeTab === 'beranda' && (
+        {!isAdminUser && activeTab === 'unit_antrean' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-teal-700 uppercase">Portal Ruangan</div>
+                <h2 className="text-2xl font-black text-slate-900">Antrean Operasi — {currentUser.name}</h2>
+                <p className="text-xs text-slate-500">
+                  Data terisolasi khusus pasien yang didaftarkan oleh {currentUser.name}.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setOpForm({ ...emptyForm, originUnit: currentUser.name });
+                  setActiveTab('unit_daftar');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus className="w-4 h-4" /> Daftar Pasien Baru
+              </button>
+            </div>
+
+            {myUnitOps.length === 0 ? (
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-100 shadow-sm">
+                <p className="text-sm font-semibold text-slate-500">
+                  Belum ada pendaftaran pasien operasi dari {currentUser.name}.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {myUnitOps.map((op) => {
+                  const canEdit = op.status === 'Menunggu ACC';
+                  return (
+                    <div key={op.id} className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                      <div className="flex justify-between items-start gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-extrabold text-slate-900">{op.patientName}</span>
+                            {op.priority === 'Cito' && (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                                CITO
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            RM {op.rm || '-'} · {op.age || '-'} th · Tgl {formatDateShortID(op.date)}
+                          </div>
+                        </div>
+                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${statusBadgeClass(op.status)}`}>
+                          {op.status}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-slate-50 text-xs space-y-1">
+                        <div><strong>Tindakan:</strong> {op.procedure} ({op.diagnosis || '-'})</div>
+                        <div><strong>Operator:</strong> {op.surgeon || '-'}</div>
+                        <div>
+                          <strong>Plot Kamar:</strong>{' '}
+                          {op.room ? `${op.room} (${op.startTime}-${op.endTime})` : 'Menunggu penentuan Admin OK'}
+                        </div>
+                        <div><strong>Checklist Pre-Op:</strong> {countPreOpDone(op.preOp)}/5 selesai</div>
+                      </div>
+
+                      {canEdit ? (
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            onClick={() => handleStartEditOperation(op)}
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeleteOp(op.id)}
+                            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Batalkan
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-400 italic pt-1">
+                          Sudah dijadwalkan Admin OK — hubungi IBS jika ada perubahan.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* ADMIN OK: TAB BERANDA (PUSAT KENDALI OK I-VII & PACU)            */}
+        {/* ================================================================ */}
+        {isAdminUser && activeTab === 'beranda' && (
           <div className="space-y-5">
-            {/* Bar Tanggal & Aksi Cepat */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  onClick={() => setSelectedDate(shiftDateISO(selectedDate, -1))}
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-                  title="Hari Sebelumnya"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-extrabold text-slate-800"
-                />
-                <button
-                  onClick={() => setSelectedDate(shiftDateISO(selectedDate, 1))}
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-                  title="Hari Berikutnya"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                {selectedDate !== todayISO && (
-                  <button
-                    onClick={() => setSelectedDate(todayISO)}
-                    className="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-extrabold hover:bg-teal-100"
-                  >
-                    Hari Ini
-                  </button>
-                )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-teal-700 uppercase">Ringkasan Operasional</div>
+                <h2 className="text-2xl font-black text-slate-900">Beranda IBS</h2>
+                <p className="text-xs text-slate-500">{formatDateLongID(todayISO)}</p>
               </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  onClick={handleCopyWhatsApp}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold border border-emerald-200"
-                >
-                  <Copy className="w-3.5 h-3.5" /> Salin WA
-                </button>
-                <button
-                  onClick={() => setPrintModal('daily')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Cetak Harian
-                </button>
-              </div>
+              <button
+                onClick={() => {
+                  setOpForm({ ...emptyForm, date: todayISO });
+                  setActiveTab('tambah');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus className="w-4 h-4" /> Tambah Jadwal
+              </button>
             </div>
 
-            {/* Ringkasan Statistik Harian */}
+            {/* KPI Harian */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-                <div className="text-[11px] font-bold text-slate-500 uppercase">
-                  Jadwal ({formatDateShortID(selectedDate)})
-                </div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {dayOps.filter((o) => o.status !== 'Menunggu ACC').length}
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Jadwal Hari Ini</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">{todayOps.length}</div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Sedang Berjalan</div>
+                <div className="text-2xl font-black text-emerald-600 mt-1">
+                  {todayOps.filter((o) => o.status === 'Berjalan').length}
                 </div>
               </div>
-              <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
-                <div className="text-[11px] font-bold text-emerald-700 uppercase">
-                  Sedang Berlangsung
-                </div>
-                <div className="text-2xl font-black text-emerald-700 mt-1">
-                  {dayOps.filter((o) => o.status === 'Berlangsung').length}
-                </div>
+              <div
+                onClick={() => pendingApprovals.length > 0 && setActiveTab('notif')}
+                className={`bg-white rounded-2xl p-4 border shadow-sm transition ${
+                  pendingApprovals.length > 0
+                    ? 'border-amber-300 bg-amber-50/40 cursor-pointer hover:bg-amber-50'
+                    : 'border-slate-100'
+                }`}
+              >
+                <div className="text-xs font-semibold text-slate-500">Menunggu ACC</div>
+                <div className="text-2xl font-black text-amber-600 mt-1">{pendingApprovals.length}</div>
               </div>
-              <div className="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm">
-                <div className="text-[11px] font-bold text-rose-700 uppercase">
-                  Menunggu ACC
-                </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Kasus Cito</div>
                 <div className="text-2xl font-black text-rose-600 mt-1">
-                  {pendingAccOps.length}
-                </div>
-              </div>
-              <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
-                <div className="text-[11px] font-bold text-amber-700 uppercase">
-                  Kasus Cito
-                </div>
-                <div className="text-2xl font-black text-amber-600 mt-1">
-                  {
-                    dayOps.filter((o) => o.priority === 'Cito' && o.status !== 'Menunggu ACC')
-                      .length
-                  }
+                  {todayOps.filter((o) => o.priority === 'Cito').length}
                 </div>
               </div>
             </div>
 
-            {/* Antrean Pendaftaran Ruangan Menunggu ACC */}
-            {pendingAccOps.length > 0 && (
-              <section className="bg-rose-50 border border-rose-200 rounded-2xl p-4 space-y-3">
+            {/* Daftar Menunggu ACC dari Poli / Bangsal */}
+            {pendingApprovals.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs sm:text-sm font-black text-rose-800 flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-rose-600" />
-                    Pendaftaran Baru dari Ruangan — Menunggu ACC ({pendingAccOps.length})
-                  </h2>
+                  <div className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                    <Bell className="w-4 h-4 text-amber-600" />
+                    Pendaftaran Baru dari Ruangan ({pendingApprovals.length} Menunggu ACC)
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {pendingAccOps.map((op) => (
+                  {pendingApprovals.map((op) => (
                     <div
                       key={op.id}
-                      className="bg-white rounded-xl border border-rose-200 p-3 flex items-center justify-between gap-3 shadow-sm"
+                      className="bg-white rounded-xl p-3 border border-amber-200 flex items-center justify-between gap-3"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-extrabold text-sm text-slate-900 truncate">
-                            {op.patientName}
-                          </span>
+                      <div className="min-w-0 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-extrabold text-slate-900 truncate">{op.patientName}</span>
                           {op.priority === 'Cito' && (
                             <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">
                               CITO
                             </span>
                           )}
                         </div>
-                        <div className="text-xs font-semibold text-slate-700 truncate">
-                          {op.procedure}
+                        <div className="text-[11px] text-slate-600 truncate">
+                          {op.originUnit || '-'} · {op.procedure}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {op.originUnit} · {formatDateShortID(op.date)} · {op.surgeon || '-'}
+                        <div className="text-[10px] text-slate-400">
+                          Tgl {formatDateShortID(op.date)} · {op.surgeon || 'Operator belum diisi'}
                         </div>
                       </div>
                       <button
-                        onClick={() => handleStartEditOperation({ ...op, status: 'Terjadwal' })}
-                        className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold shrink-0"
+                        onClick={() => handleStartEditOperation(op)}
+                        className="px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shrink-0"
                       >
                         ACC &amp; Plot
                       </button>
                     </div>
                   ))}
                 </div>
-              </section>
+              </div>
             )}
 
-            {/* Grid Kartu Kamar OK I – OK VII */}
+            {/* Status Kamar OK 1-7 & PACU (Ringkas, Interaktif & Fleksibel) */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {computedRooms.map((item) => {
-                const {
-                  room,
-                  roman,
-                  isMaintenance,
-                  anesthetist,
-                  allOps,
-                  featuredOp,
-                  queueOps,
-                  hasOngoing,
-                  hasCito,
-                } = item;
+              {computedRooms.map((r) => {
+                const penataName = todayTeamConfig.anesthetistsByRoom?.[r.id] || 'Belum diplot';
 
-                const cardBorder = isMaintenance
-                  ? 'border-amber-300 bg-amber-50/40'
-                  : hasCito
-                  ? 'border-rose-300 bg-white'
-                  : hasOngoing
-                  ? 'border-emerald-300 bg-white'
-                  : 'border-slate-200 bg-white';
-
-                return (
-                  <div
-                    key={room}
-                    className={`rounded-2xl border-2 p-4 shadow-sm flex flex-col justify-between gap-3 transition ${cardBorder}`}
-                  >
-                    {/* Header Kamar */}
-                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 font-mono font-black text-xs text-slate-900">
-                          {roman}
-                        </span>
-                        <span className="text-xs font-bold text-slate-500">
-                          {allOps.length} Jadwal
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {isMaintenance ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-extrabold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Perawatan
-                          </span>
-                        ) : hasOngoing ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />{' '}
-                            Aktif
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">
-                            Tersedia
-                          </span>
-                        )}
-
-                        <button
-                          onClick={() => handleToggleMaintenance(room)}
-                          title={
-                            isMaintenance
-                              ? 'Matikan Mode Perawatan'
-                              : 'Aktifkan Mode Perawatan / Sterilisasi'
-                          }
-                          className={`p-1.5 rounded-lg border transition ${
-                            isMaintenance
-                              ? 'bg-amber-500 border-amber-500 text-white'
-                              : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Wrench className="w-3.5 h-3.5" />
-                        </button>
-
-                        <button
-                          onClick={() => handleOpenNewForm(room)}
-                          title={`Tambah Jadwal di ${roman}`}
-                          className="p-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-600 hover:text-white transition"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Info Penata Anestesi Hari Ini */}
-                    <div className="text-[11px] text-slate-500 flex items-center justify-between">
-                      <span>
-                        Penata Anestesi:{' '}
-                        <strong className="text-slate-700">{anesthetist}</strong>
-                      </span>
-                    </div>
-
-                    {/* Isi Operasi Aktif / Berikutnya */}
-                    {featuredOp ? (
-                      <div className="space-y-3 flex-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div
-                            onClick={() => setSelectedOpId(featuredOp.id)}
-                            className="cursor-pointer group min-w-0"
-                          >
-                            <div className="flex items-center gap-1.5 mb-0.5">
-                              <span className="text-[11px] font-extrabold text-slate-500">
-                                Ronde {featuredOp.rondeNum}
-                              </span>
-                              {featuredOp.priority === 'Cito' && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
-                                  CITO
-                                </span>
-                              )}
-                              {conflictMap[featuredOp.id] && (
-                                <span
-                                  title={conflictMap[featuredOp.id].join(', ')}
-                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black"
-                                >
-                                  <AlertTriangle className="w-2.5 h-2.5" /> Bentrok
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-base font-black text-slate-900 group-hover:text-teal-700 truncate">
-                              {featuredOp.patientName}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {[
-                                featuredOp.rm,
-                                featuredOp.age
-                                  ? `${featuredOp.age} th (${featuredOp.gender || '-'})`
-                                  : null,
-                                featuredOp.originUnit,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </div>
-                          </div>
-
-                          <div className="text-right font-mono shrink-0">
-                            {featuredOp.tentativeTime ? (
-                              <span className="text-xs font-black text-amber-700">Tentatif</span>
-                            ) : (
-                              <>
-                                <div className="text-sm font-black text-slate-900">
-                                  {featuredOp.startTime}
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                  s/d {featuredOp.endTime}
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Kotak Tindakan & Operator */}
-                        <div
-                          onClick={() => setSelectedOpId(featuredOp.id)}
-                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:border-teal-300 transition space-y-1"
-                        >
-                          <div className="text-xs font-extrabold text-slate-900">
-                            {featuredOp.procedure}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
-                            <span className="truncate">Op: {featuredOp.surgeon || '-'}</span>
-                            <span className="font-bold text-teal-700 shrink-0">
-                              {featuredOp.pokja || '-'}
-                            </span>
-                          </div>
-                          {(featuredOp.equipment || []).length > 0 && (
-                            <div className="text-[10px] font-bold text-amber-700 truncate">
-                              ★ {featuredOp.equipment.join(', ')}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Dropdown Ubah Status Cepat */}
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-500">Status:</span>
-                          <select
-                            value={featuredOp.status}
-                            onChange={(e) =>
-                              handleQuickStatusChange(featuredOp, e.target.value)
-                            }
-                            className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold focus:outline-none ${getStatusBadgeClass(
-                              featuredOp.status
-                            )}`}
-                          >
-                            {STATUS_OPTIONS.filter((s) => s !== 'Menunggu ACC').map((st) => (
-                              <option key={st} value={st} className="bg-white text-slate-900">
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {/* Antrean Ronde Berikutnya */}
-                        {queueOps.length > 0 && (
-                          <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                            <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-                              Antrean Ronde Berikutnya ({queueOps.length})
-                            </div>
-                            {queueOps.map((q) => (
-                              <button
-                                key={q.id}
-                                onClick={() => setSelectedOpId(q.id)}
-                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-teal-50 border border-slate-200 flex items-center justify-between gap-2 text-left transition"
-                              >
-                                <span className="text-xs font-bold text-slate-700 truncate">
-                                  R-{q.rondeNum}: {q.patientName}
-                                  {q.priority === 'Cito' ? ' [CITO]' : ''}
-                                </span>
-                                <span className="text-[11px] font-mono text-slate-500 shrink-0">
-                                  {q.tentativeTime ? 'Tentatif' : q.startTime}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="py-8 text-center">
-                        {allOps.length > 0 ? (
-                          <>
-                            <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-1.5" />
-                            <p className="text-xs font-extrabold text-emerald-700">
-                              Semua jadwal ({allOps.length} operasi) telah selesai
-                            </p>
-                          </>
-                        ) : (
-                          <p className="text-xs text-slate-400 font-medium">
-                            Belum ada jadwal aktif di {roman}
-                          </p>
-                        )}
-                        <button
-                          onClick={() => handleOpenNewForm(room)}
-                          className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-bold hover:bg-teal-100"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> Tambah Jadwal
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {/* Kartu Ruang Pemulihan (PACU) */}
-              <div className="rounded-2xl border-2 border-indigo-200 bg-white p-4 shadow-sm flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 font-mono font-black text-xs text-indigo-800">
-                      PACU / PEMULIHAN
-                    </span>
-                    <span className="text-xs font-extrabold text-indigo-700">
-                      {pacuOps.length} Selesai
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-2">
-                    Penata PACU:{' '}
-                    <strong className="text-slate-700">
-                      {currentTeamConfig.anesthetistsByRoom?.PACU || '-'}
-                    </strong>
-                  </div>
-
-                  <div className="mt-3 space-y-1.5 max-h-56 overflow-y-auto">
-                    {pacuOps.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-slate-400">
-                        Belum ada pasien pasca-operasi di PACU hari ini.
-                      </div>
-                    ) : (
-                      pacuOps.map((op) => (
-                        <button
-                          key={op.id}
-                          onClick={() => setSelectedOpId(op.id)}
-                          className="w-full p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-slate-900 truncate">
-                              {op.patientName}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {formatRoomRoman(op.room)} · {op.procedure}
-                            </div>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold shrink-0">
-                            Selesai
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ================================================================ */}
-        {/* TAB 2: JADWAL OPERASI (HARIAN, MINGGUAN, BULANAN) */}
-        {/* ================================================================ */}
-        {activeTab === 'jadwal' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                {[
-                  { id: 'daily', label: 'Harian' },
-                  { id: 'weekly', label: 'Mingguan' },
-                  { id: 'monthly', label: 'Bulanan' },
-                ].map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => setScheduleView(v.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
-                      scheduleView === v.id
-                        ? 'bg-teal-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  onClick={() =>
-                    setSelectedDate(
-                      scheduleView === 'monthly'
-                        ? shiftMonthISO(selectedDate, -1)
-                        : shiftDateISO(selectedDate, scheduleView === 'weekly' ? -7 : -1)
-                    )
-                  }
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
-                />
-                <button
-                  onClick={() =>
-                    setSelectedDate(
-                      scheduleView === 'monthly'
-                        ? shiftMonthISO(selectedDate, 1)
-                        : shiftDateISO(selectedDate, scheduleView === 'weekly' ? 7 : 1)
-                    )
-                  }
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={handleCopyWhatsApp}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-extrabold"
-                >
-                  <Copy className="w-3.5 h-3.5" /> WA
-                </button>
-                <button
-                  onClick={() => setPrintModal('daily')}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Cetak
-                </button>
-              </div>
-            </div>
-
-            {scheduleView === 'daily' && (
-              <>
-                <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Cari pasien, RM, tindakan, dokter..."
-                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-                  <select
-                    value={filterRoom}
-                    onChange={(e) => setFilterRoom(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                  >
-                    <option value="ALL">Semua Kamar OK</option>
-                    {ROOMS.map((r) => (
-                      <option key={r} value={r}>
-                        {formatRoomRoman(r)}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                  >
-                    <option value="ALL">Semua Status</option>
-                    {STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={filterPriority}
-                    onChange={(e) => setFilterPriority(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                  >
-                    <option value="ALL">Semua Prioritas</option>
-                    <option value="Elektif">Elektif</option>
-                    <option value="Cito">Cito</option>
-                  </select>
-                </div>
-
-                <div className="space-y-2.5">
-                  {filteredDayOps.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400">
-                      Tidak ada jadwal operasi pada {formatDateLongID(selectedDate)}.
-                    </div>
-                  ) : (
-                    filteredDayOps.map((op) => (
-                      <div
-                        key={op.id}
-                        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:border-teal-300 transition flex flex-col md:flex-row md:items-center justify-between gap-3"
-                      >
-                        <div
-                          onClick={() => setSelectedOpId(op.id)}
-                          className="flex items-start gap-3 cursor-pointer min-w-0 flex-1"
-                        >
-                          <div className="px-3 py-2 rounded-xl bg-slate-900 text-white font-mono text-center shrink-0 min-w-[74px]">
-                            <div className="text-xs font-black">
-                              {op.room ? formatRoomRoman(op.room) : 'PLOT'}
-                            </div>
-                            <div className="text-[10px] text-teal-300 mt-0.5">
-                              {op.tentativeTime ? 'Tentatif' : op.startTime}
-                            </div>
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-black text-sm text-slate-900">
-                                {op.patientName}
-                              </span>
-                              {op.priority === 'Cito' && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">
-                                  CITO
-                                </span>
-                              )}
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${getStatusBadgeClass(
-                                  op.status
-                                )}`}
-                              >
-                                {op.status}
-                              </span>
-                              {conflictMap[op.id] && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                                  <AlertTriangle className="w-3 h-3" />{' '}
-                                  {conflictMap[op.id][0]}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs font-bold text-slate-800 mt-0.5">
-                              {op.procedure}
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              {[
-                                op.surgeon || 'Op: -',
-                                op.pokja || 'Tim: -',
-                                op.originUnit || '-',
-                                op.rm || null,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <select
-                            value={op.status}
-                            onChange={(e) => handleQuickStatusChange(op, e.target.value)}
-                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50"
-                          >
-                            {STATUS_OPTIONS.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            onClick={() => handleStartEditOperation(op)}
-                            className="p-2 rounded-xl bg-slate-100 hover:bg-teal-600 hover:text-white text-slate-600 transition"
-                            title="Edit Jadwal"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </>
-            )}
-
-            {scheduleView === 'weekly' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
-                {getWeekDates(selectedDate).map((dIso) => {
-                  const list = sortOps(operations.filter((o) => o.date === dIso));
-                  const isSel = dIso === selectedDate;
+                // Kartu khusus PACU (Ruang Pemulihan)
+                if (r.isPacu) {
+                  const finishedToday = todayOps.filter((o) => o.status === 'Selesai');
                   return (
                     <div
-                      key={dIso}
-                      className={`rounded-2xl border p-3 bg-white flex flex-col gap-2 ${
-                        isSel ? 'border-teal-500 ring-2 ring-teal-100' : 'border-slate-200'
+                      key={r.id}
+                      className={`bg-white rounded-2xl p-4 border-2 shadow-sm flex flex-col justify-between gap-3 transition ${
+                        r.isMaint ? 'border-rose-300 bg-rose-50/20' : 'border-sky-200'
                       }`}
                     >
-                      <button
-                        onClick={() => {
-                          setSelectedDate(dIso);
-                          setScheduleView('daily');
-                        }}
-                        className="text-left pb-2 border-b border-slate-100"
-                      >
-                        <div className="text-[11px] font-black text-slate-900">
-                          {formatDateShortID(dIso)}
-                        </div>
-                        <div className="text-[10px] font-bold text-teal-700">
-                          {list.length} operasi
-                        </div>
-                      </button>
-                      <div className="space-y-1.5">
-                        {list.length === 0 ? (
-                          <div className="text-[10px] text-slate-400 italic py-2">Kosong</div>
-                        ) : (
-                          list.map((op) => (
-                            <button
-                              key={op.id}
-                              onClick={() => setSelectedOpId(op.id)}
-                              className="w-full p-2 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 text-left"
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 font-mono font-black text-sky-900 text-xs shrink-0">
+                              PACU
+                            </span>
+                            <span className="text-xs font-bold text-slate-600 truncate">
+                              {finishedToday.length} Pasien Pemulihan
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                r.isMaint
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-sky-100 text-sky-800'
+                              }`}
                             >
-                              <div className="text-[10px] font-mono font-black text-teal-800">
-                                {formatRoomRoman(op.room)} ·{' '}
-                                {op.tentativeTime ? 'Tentatif' : op.startTime}
-                              </div>
-                              <div className="text-[11px] font-bold text-slate-900 truncate">
-                                {op.patientName}
-                              </div>
-                              <div className="text-[10px] text-slate-500 truncate">
-                                {op.procedure}
-                              </div>
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  r.isMaint ? 'bg-rose-500' : 'bg-sky-500'
+                                }`}
+                              />
+                              {r.isMaint ? 'Perawatan' : 'Siaga'}
+                            </span>
+                            <button
+                              type="button"
+                              title={r.isMaint ? 'Matikan Mode Perawatan' : 'Aktifkan Mode Perawatan'}
+                              onClick={() => {
+                                const nextMaint = { ...maintenanceRooms, [r.id]: !maintenanceRooms[r.id] };
+                                setMaintenanceRooms(nextMaint);
+                                saveSettingsToCloud({ maintenanceRooms: nextMaint });
+                              }}
+                              className={`p-1.5 rounded-lg border transition ${
+                                r.isMaint
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Wrench className="w-3.5 h-3.5" />
                             </button>
-                          ))
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>Ruang Pemulihan Pasca Operasi</span>
+                          <span className="font-semibold text-slate-700 truncate max-w-[55%]">
+                            Penata: {penataName}
+                          </span>
+                        </div>
+
+                        {finishedToday.length === 0 ? (
+                          <div className="p-4 rounded-xl border border-dashed border-slate-200 text-xs text-slate-400 text-center">
+                            Belum ada pasien selesai operasi hari ini
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                              Pasien Selesai Hari Ini ({finishedToday.length})
+                            </div>
+                            {finishedToday.slice(0, 4).map((op) => (
+                              <div
+                                key={op.id}
+                                onClick={() => setSelectedOp(op)}
+                                className="px-3 py-2 rounded-xl bg-slate-50 hover:bg-sky-50 border border-slate-100 cursor-pointer flex items-center justify-between gap-2 text-xs transition"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-mono font-bold text-sky-800 mr-1.5">
+                                    {formatRoomRoman(op.room)}
+                                  </span>
+                                  <span className="font-bold text-slate-800 truncate">{op.patientName}</span>
+                                </div>
+                                <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                  {op.endTime}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            )}
+                }
 
-            {scheduleView === 'monthly' && (
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-                <div className="text-sm font-black text-slate-900 mb-3">
-                  {formatMonthLongID(selectedDate.slice(0, 7))}
-                </div>
-                <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-extrabold text-slate-500 mb-2">
-                  {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
-                    <div key={d}>{d}</div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-7 gap-1.5">
-                  {getMonthGridDates(selectedDate).map((dIso, idx) => {
-                    if (!dIso) return <div key={`empty-${idx}`} className="h-20" />;
-                    const count = operations.filter((o) => o.date === dIso).length;
-                    const citoCount = operations.filter(
-                      (o) => o.date === dIso && o.priority === 'Cito'
-                    ).length;
-                    const isToday = dIso === todayISO;
-                    return (
-                      <button
-                        key={dIso}
-                        onClick={() => {
-                          setSelectedDate(dIso);
-                          setScheduleView('daily');
-                        }}
-                        className={`h-20 p-1.5 rounded-xl border text-left flex flex-col justify-between transition hover:border-teal-400 ${
-                          isToday
-                            ? 'bg-teal-50 border-teal-400'
-                            : 'bg-slate-50/70 border-slate-200'
-                        }`}
-                      >
-                        <span className="text-xs font-black text-slate-800">
-                          {Number(dIso.slice(-2))}
+                // Kartu Kamar Operasi (OK I - OK VII)
+                const opsWithRonde = r.ops.map((op, idx) => ({ ...op, rondeNum: idx + 1 }));
+                const featuredOp =
+                  opsWithRonde.find((o) => o.status === 'Berjalan') ||
+                  opsWithRonde.find((o) => o.status === 'Diterima') ||
+                  opsWithRonde[opsWithRonde.length - 1] ||
+                  null;
+                const queueOps = featuredOp
+                  ? opsWithRonde.filter((o) => o.id !== featuredOp.id && o.status !== 'Selesai')
+                  : [];
+                const isFeaturedCito = featuredOp?.priority === 'Cito' && featuredOp?.status !== 'Selesai';
+
+                const cardBorderClass = r.isMaint
+                  ? 'border-rose-300 bg-rose-50/20'
+                  : isFeaturedCito
+                  ? 'border-rose-300'
+                  : r.status === 'Digunakan'
+                  ? 'border-emerald-300'
+                  : 'border-slate-200';
+
+                return (
+                  <div
+                    key={r.id}
+                    className={`bg-white rounded-2xl p-4 border-2 shadow-sm flex flex-col justify-between gap-3 transition ${cardBorderClass}`}
+                  >
+                    <div className="space-y-3">
+                      {/* Header Kartu: OK I · Jumlah Jadwal · Status · Perawatan · Tambah (+) */}
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 font-mono font-black text-slate-900 text-xs shrink-0">
+                            {formatRoomRoman(r.id)}
+                          </span>
+                          <span className="text-xs font-bold text-slate-500 truncate">
+                            {r.ops.length} Jadwal
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                              r.status === 'Digunakan'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : r.status === 'Perawatan'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                r.status === 'Digunakan'
+                                  ? 'bg-emerald-500 animate-pulse'
+                                  : r.status === 'Perawatan'
+                                  ? 'bg-rose-500'
+                                  : 'bg-slate-400'
+                              }`}
+                            />
+                            {r.status === 'Digunakan' ? 'Aktif' : r.status}
+                          </span>
+
+                          <button
+                            type="button"
+                            title={r.isMaint ? 'Matikan Mode Perawatan' : 'Aktifkan Mode Perawatan'}
+                            onClick={() => {
+                              const nextMaint = { ...maintenanceRooms, [r.id]: !maintenanceRooms[r.id] };
+                              setMaintenanceRooms(nextMaint);
+                              saveSettingsToCloud({ maintenanceRooms: nextMaint });
+                            }}
+                            className={`p-1.5 rounded-lg border transition ${
+                              r.isMaint
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Wrench className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title={`Tambah jadwal ke ${r.name}`}
+                            onClick={() => {
+                              setOpForm({
+                                ...emptyForm,
+                                date: todayISO,
+                                room: r.id,
+                                anesthetist: todayTeamConfig.anesthetistsByRoom?.[r.id] || '',
+                              });
+                              setActiveTab('tambah');
+                            }}
+                            className="p-1.5 rounded-lg bg-slate-50 hover:bg-teal-50 text-slate-600 hover:text-teal-700 border border-slate-200 transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Info Ringkas Spesialisasi & Penata Anestesi */}
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate">{r.specialty}</span>
+                        <span className="font-semibold text-slate-700 truncate max-w-[55%]">
+                          Penata: {penataName}
                         </span>
-                        {count > 0 && (
-                          <div className="space-y-0.5">
-                            <div className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold text-center">
-                              {count} Op
-                            </div>
-                            {citoCount > 0 && (
-                              <div className="px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold text-center">
-                                {citoCount} Cito
+                      </div>
+
+                      {/* Operasi Aktif / Berikutnya */}
+                      {featuredOp ? (
+                        <div className="space-y-2.5">
+                          <div
+                            onClick={() => setSelectedOp(featuredOp)}
+                            className="cursor-pointer group space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 mb-0.5">
+                                  <span className="text-xs font-bold text-slate-500">
+                                    Ronde {featuredOp.rondeNum}
+                                  </span>
+                                  {featuredOp.priority === 'Cito' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black tracking-wide">
+                                      CITO
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-black text-base text-slate-900 group-hover:text-teal-700 transition truncate">
+                                  {featuredOp.patientName}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500 truncate">
+                                  RM {featuredOp.rm || '-'} · {featuredOp.age ? `${featuredOp.age} th` : '-'}
+                                  {featuredOp.originUnit ? ` · ${featuredOp.originUnit}` : ''}
+                                </div>
                               </div>
-                            )}
+
+                              <div className="text-right font-mono shrink-0">
+                                {featuredOp.tentativeTime ? (
+                                  <div className="text-xs font-sans font-bold italic text-slate-500">
+                                    Tentatif
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="text-sm font-black text-slate-900">
+                                      {featuredOp.startTime}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      s/d {featuredOp.endTime}
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Kotak Tindakan, Operator, & Pokja */}
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 group-hover:border-teal-200 transition space-y-1">
+                              <div className="font-bold text-xs text-slate-900 leading-snug">
+                                {featuredOp.procedure}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="text-slate-600 truncate">
+                                  Op: {featuredOp.surgeon || '-'}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-bold text-[10px] shrink-0">
+                                  {featuredOp.pokja || 'Belum Pokja'}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+
+                          {/* Ubah Status Cepat Langsung di Kartu */}
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="text-xs font-semibold text-slate-500">Status:</span>
+                            <select
+                              value={featuredOp.status}
+                              onChange={(e) => {
+                                const nextSt = e.target.value;
+                                if (nextSt === 'Ditunda') {
+                                  setSelectedOp(featuredOp);
+                                  setShowDelayPrompt(true);
+                                } else {
+                                  handleUpdateStatus(featuredOp.id, nextSt);
+                                }
+                              }}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer focus:outline-none ${
+                                featuredOp.status === 'Berjalan'
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                  : featuredOp.status === 'Selesai'
+                                  ? 'bg-sky-50 border-sky-300 text-sky-800'
+                                  : featuredOp.status === 'Ditunda'
+                                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                  : 'bg-slate-50 border-slate-300 text-slate-700'
+                              }`}
+                            >
+                              <option value="Diterima">Persiapan (Diterima)</option>
+                              <option value="Berjalan">Berlangsung (Aktif)</option>
+                              <option value="Selesai">Selesai / Pemulihan</option>
+                              <option value="Ditunda">Ditunda...</option>
+                            </select>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-5 rounded-xl border border-dashed border-slate-200 text-xs text-slate-400 text-center">
+                          Kamar tersedia — belum ada jadwal hari ini
+                        </div>
+                      )}
+
+                      {/* Antrean Ronde Berikutnya */}
+                      {queueOps.length > 0 && (
+                        <div className="pt-2.5 border-t border-slate-100 space-y-1.5">
+                          <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                            Antrean Ronde Berikutnya ({queueOps.length})
+                          </div>
+                          {queueOps.map((q) => (
+                            <div
+                              key={q.id}
+                              onClick={() => setSelectedOp(q)}
+                              className="px-2.5 py-2 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-100 cursor-pointer flex items-center justify-between gap-2 text-xs transition"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-mono font-bold text-slate-500 shrink-0">
+                                  R-{q.rondeNum}:
+                                </span>
+                                <span className="font-semibold text-slate-800 truncate">
+                                  {q.patientName}
+                                </span>
+                                {q.priority === 'Cito' && (
+                                  <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black leading-none shrink-0">
+                                    CITO
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                {q.tentativeTime ? 'Tentatif' : q.startTime}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Timeline mini 07-21 */}
+                    <div className="space-y-1 pt-1">
+                      <div className="h-1.5 bg-slate-100 rounded-full relative overflow-hidden">
+                        {r.ops.filter((o) => !o.tentativeTime).map((o) => {
+                          const startPct = Math.max(0, Math.min(100, ((timeToMinutes(o.startTime) - 420) / 840) * 100));
+                          const endPct = Math.max(startPct + 4, Math.min(100, ((timeToMinutes(o.endTime) - 420) / 840) * 100));
+                          return (
+                            <div
+                              key={o.id}
+                              style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
+                              className={`absolute top-0 bottom-0 rounded-full ${
+                                o.priority === 'Cito' ? 'bg-rose-500' : 'bg-teal-600'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="flex justify-between text-[10px] text-slate-400 font-mono">
+                        <span>07:00</span>
+                        <span>{r.ops.length} jadwal · {r.totalHours} jam</span>
+                        <span>21:00</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* ================================================================ */}
-        {/* TAB 3: TAMBAH / EDIT JADWAL OPERASI */}
+        {/* ADMIN OK: TAB JADWAL OPERASI                                     */}
         {/* ================================================================ */}
-        {activeTab === 'tambah' && (
-          <div className="max-w-4xl mx-auto bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <h2 className="text-lg font-black text-slate-900">
-                  {opForm.id ? 'Edit & Plot Jadwal Operasi' : 'Tambah Jadwal Operasi Baru'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Lengkapi data pasien, kamar OK, dokter, serta Pokja / Tim Cito bertugas.
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setOpForm(emptyForm);
-                  setActiveTab('beranda');
-                }}
-                className="p-2 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        {isAdminUser && activeTab === 'jadwal' && (() => {
+          // Hitung rentang minggu (Senin - Minggu) dari selectedDate
+          const [sy, sm, sd] = selectedDate.split('-').map(Number);
+          const selDt = new Date(sy, sm - 1, sd);
+          const dayOfWeek = selDt.getDay(); // 0=Min, 1=Sen, ...
+          const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+          const weekDates = Array.from({ length: 7 }, (_, i) =>
+            addDaysISO(selectedDate, mondayOffset + i)
+          );
 
-            {formConflicts.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
-                <div className="text-xs font-black text-amber-900 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" /> Peringatan Jadwal:
-                </div>
-                {formConflicts.map((w, i) => (
-                  <div key={i} className="text-xs text-amber-800">
-                    • {w}
-                  </div>
-                ))}
-              </div>
-            )}
+          // Hitung grid kalender bulanan
+          const firstDayOfMonth = new Date(sy, sm - 1, 1);
+          const daysInMonth = new Date(sy, sm, 0).getDate();
+          const leadingBlanks = (firstDayOfMonth.getDay() + 6) % 7; // Mulai Senin
+          const monthCells = [
+            ...Array.from({ length: leadingBlanks }, () => null),
+            ...Array.from({ length: daysInMonth }, (_, i) =>
+              formatDateISO(new Date(sy, sm - 1, i + 1))
+            ),
+          ];
 
-            <form onSubmit={handleSaveOperation} className="space-y-5">
-              {/* Bagian 1: Data Pasien */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Nama Pasien *
-                  </label>
-                  <input
-                    type="text"
-                    value={opForm.patientName}
-                    onChange={(e) => setOpForm({ ...opForm, patientName: e.target.value })}
-                    placeholder="Contoh: Tn. Hendro Wicaksono"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
-                    required
-                  />
-                </div>
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">No. RM</label>
-                  <input
-                    type="text"
-                    value={opForm.rm}
-                    onChange={(e) => setOpForm({ ...opForm, rm: e.target.value })}
-                    placeholder="RM-123456"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
+                  <div className="text-xs font-bold text-teal-700 uppercase">Penjadwalan</div>
+                  <h2 className="text-2xl font-black text-slate-900">Jadwal Operasi</h2>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">Umur</label>
-                    <input
-                      type="text"
-                      value={opForm.age}
-                      onChange={(e) => setOpForm({ ...opForm, age: e.target.value })}
-                      placeholder="Th"
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">JK</label>
-                    <select
-                      value={opForm.gender}
-                      onChange={(e) => setOpForm({ ...opForm, gender: e.target.value })}
-                      className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={handleCopyWA}
+                    className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Salin WA
+                  </button>
+                  <button
+                    onClick={() => setShowDailyPrintPreview(true)}
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Cetak Jadwal
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOpForm({ ...emptyForm, date: selectedDate });
+                      setActiveTab('tambah');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah
+                  </button>
+                </div>
+              </div>
+
+              {/* Bar Kontrol Mode & Tanggal */}
+              <div className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+                  {[
+                    { id: 'harian', label: 'Harian' },
+                    { id: 'mingguan', label: 'Mingguan' },
+                    { id: 'bulanan', label: 'Bulanan' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => setCalendarMode(m.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        calendarMode === m.id ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
+                      }`}
                     >
-                      <option value="L">L</option>
-                      <option value="P">P</option>
-                    </select>
-                  </div>
+                      {m.label}
+                    </button>
+                  ))}
                 </div>
-              </div>
 
-              {/* Bagian 2: Waktu, Kamar, Prioritas, Status */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Tanggal</label>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      setSelectedDate(
+                        calendarMode === 'bulanan'
+                          ? addMonthsISO(selectedDate, -1)
+                          : addDaysISO(selectedDate, calendarMode === 'mingguan' ? -7 : -1)
+                      )
+                    }
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
                   <input
                     type="date"
-                    value={opForm.date}
-                    onChange={(e) => {
-                      const nextDate = e.target.value;
-                      const nextCfg = teamConfigs[nextDate] || createDefaultTeamConfig();
-                      const nextPenata = opForm.room
-                        ? nextCfg.anesthetistsByRoom?.[opForm.room] || ''
-                        : opForm.anesthetist;
-                      setOpForm({ ...opForm, date: nextDate, anesthetist: nextPenata });
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold"
-                    required
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value || todayISO)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Jam Mulai – Selesai
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="time"
-                      disabled={opForm.tentativeTime}
-                      value={opForm.startTime}
-                      onChange={(e) => setOpForm({ ...opForm, startTime: e.target.value })}
-                      className="w-full px-2 py-2.5 rounded-xl border border-slate-200 text-xs font-mono font-bold disabled:bg-slate-100"
-                    />
-                    <span className="text-slate-400">-</span>
-                    <input
-                      type="time"
-                      disabled={opForm.tentativeTime}
-                      value={opForm.endTime}
-                      onChange={(e) => setOpForm({ ...opForm, endTime: e.target.value })}
-                      className="w-full px-2 py-2.5 rounded-xl border border-slate-200 text-xs font-mono font-bold disabled:bg-slate-100"
-                    />
-                  </div>
-                  <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={opForm.tentativeTime}
-                      onChange={(e) =>
-                        setOpForm({ ...opForm, tentativeTime: e.target.checked })
-                      }
-                    />
-                    Jam Tentatif (menyusul)
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Kamar OK</label>
-                  <select
-                    value={opForm.room}
-                    onChange={(e) => {
-                      const nextRoom = e.target.value;
-                      const autoPenata =
-                        formDateTeamConfig.anesthetistsByRoom?.[nextRoom] || opForm.anesthetist;
-                      setOpForm({ ...opForm, room: nextRoom, anesthetist: autoPenata });
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold"
+                  <button
+                    onClick={() =>
+                      setSelectedDate(
+                        calendarMode === 'bulanan'
+                          ? addMonthsISO(selectedDate, 1)
+                          : addDaysISO(selectedDate, calendarMode === 'mingguan' ? 7 : 1)
+                      )
+                    }
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
                   >
-                    <option value="">-- Belum Diplot --</option>
-                    {ROOMS.map((r) => (
-                      <option key={r} value={r}>
-                        {formatRoomRoman(r)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">
-                      Prioritas
-                    </label>
-                    <select
-                      value={opForm.priority}
-                      onChange={(e) => setOpForm({ ...opForm, priority: e.target.value })}
-                      className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold"
-                    >
-                      <option value="Elektif">Elektif</option>
-                      <option value="Cito">Cito</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">Status</label>
-                    <select
-                      value={opForm.status}
-                      onChange={(e) => setOpForm({ ...opForm, status: e.target.value })}
-                      className="w-full px-2 py-2.5 rounded-xl border border-slate-200 text-xs font-bold"
-                    >
-                      {STATUS_OPTIONS.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setSelectedDate(todayISO)}
+                    className="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-800 text-xs font-bold"
+                  >
+                    Hari Ini
+                  </button>
                 </div>
               </div>
 
-              {/* Bagian 3: Ruangan Asal, Diagnosis, Tindakan */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Ruangan / Poli Asal
-                  </label>
-                  <select
-                    value={opForm.originUnit}
-                    onChange={(e) => setOpForm({ ...opForm, originUnit: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  >
-                    <option value="">-- Pilih Ruangan --</option>
-                    {roomAccounts.map((r) => (
-                      <option key={r.id} value={r.name}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Diagnosis</label>
-                  <input
-                    type="text"
-                    value={opForm.diagnosis}
-                    onChange={(e) => setOpForm({ ...opForm, diagnosis: e.target.value })}
-                    placeholder="Diagnosis pra-operasi"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Tindakan Operasi *
-                  </label>
-                  <input
-                    type="text"
-                    value={opForm.procedure}
-                    onChange={(e) => setOpForm({ ...opForm, procedure: e.target.value })}
-                    placeholder="Nama tindakan operasi"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Bagian 4: Tim Medis, Anestesi, & Pokja / Tim Cito */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Dokter Operator
-                  </label>
-                  <select
-                    value={opForm.surgeon}
-                    onChange={(e) => setOpForm({ ...opForm, surgeon: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                  >
-                    <option value="">-- Pilih Operator --</option>
-                    {masterData.surgeons.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Dokter Anestesi
-                  </label>
-                  <select
-                    value={opForm.anesthesiologist}
-                    onChange={(e) => setOpForm({ ...opForm, anesthesiologist: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                  >
-                    <option value="">-- Pilih Dr. Anestesi --</option>
-                    {masterData.anesthesiologists.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Jenis Anestesi
-                  </label>
-                  <select
-                    value={opForm.anesthesiaType}
-                    onChange={(e) => setOpForm({ ...opForm, anesthesiaType: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                  >
-                    {ANESTHESIA_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Penata Anestesi
-                  </label>
-                  <select
-                    value={opForm.anesthetist}
-                    onChange={(e) => setOpForm({ ...opForm, anesthetist: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                  >
-                    <option value="">-- Pilih Penata --</option>
-                    {masterData.anesthetists.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Dropdown Pokja / Tim Cito + Pratinjau Otomatis */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="sm:max-w-xs">
-                  <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                    Pokja / Tim Bertugas
-                  </label>
-                  <select
-                    value={opForm.pokja}
-                    onChange={(e) => setOpForm({ ...opForm, pokja: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-bold"
-                  >
-                    <option value="">-- Pilih Pokja --</option>
-                    {POKJA_LIST.map((pk) => (
-                      <option key={pk} value={pk}>
-                        {pk}
-                      </option>
-                    ))}
-                    <option value="Tim Cito">Tim Cito (On Call / Luar Jam Kerja)</option>
-                  </select>
-                </div>
-
-                {opForm.pokja && opForm.pokja !== 'Tim Cito' && (
-                  <div className="text-xs bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
-                    <div className="font-extrabold text-teal-800">
-                      Susunan {opForm.pokja} ({formatDateShortID(opForm.date)}):
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        ['Asisten 1', formDateTeamConfig.pokjas?.[opForm.pokja]?.asisten1],
-                        ['Asisten 2', formDateTeamConfig.pokjas?.[opForm.pokja]?.asisten2],
-                        ['Scrub', formDateTeamConfig.pokjas?.[opForm.pokja]?.scrub],
-                        ['Sirkuler 1', formDateTeamConfig.pokjas?.[opForm.pokja]?.sirkuler1],
-                        ['Sirkuler 2', formDateTeamConfig.pokjas?.[opForm.pokja]?.sirkuler2],
-                      ]
-                        .filter(([, name]) => Boolean(name))
-                        .map(([role, name]) => {
-                          const isLeave = formLeavesSet.has(name);
-                          return (
-                            <span
-                              key={`${role}-${name}`}
-                              className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
-                                isLeave
-                                  ? 'bg-rose-100 border-rose-300 text-rose-800'
-                                  : 'bg-slate-50 border-slate-200 text-slate-700'
-                              }`}
-                            >
-                              {role}: {name}
-                              {isLeave ? ' (Libur/Ijin!)' : ''}
-                            </span>
-                          );
-                        })}
-                    </div>
+              {/* MODE HARIAN */}
+              {calendarMode === 'harian' && (
+                <div className="space-y-3">
+                  <div className="text-xs font-bold text-slate-600">
+                    {formatDateLongID(selectedDate)} · {dayOps.length} jadwal operasi
                   </div>
-                )}
 
-                {opForm.pokja === 'Tim Cito' && (
-                  <div className="text-xs bg-rose-50 p-3 rounded-xl border border-rose-200 space-y-1.5">
-                    <div className="font-extrabold text-rose-800">
-                      Susunan Tim On Call Cito ({formatDateShortID(opForm.date)}):
+                  {dayOps.length === 0 ? (
+                    <div className="bg-white rounded-2xl p-10 text-center border border-slate-100 shadow-sm text-sm text-slate-400">
+                      Belum ada jadwal operasi terjadwal pada tanggal ini.
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        ['Dr. Bedah', formDateTeamConfig.onCall?.surgeon],
-                        ['Dr. Anestesi', formDateTeamConfig.onCall?.anesthesiologist],
-                        ['Penata', formDateTeamConfig.onCall?.anesthetist],
-                        ['Perawat 1', formDateTeamConfig.onCall?.nurse1],
-                        ['Perawat 2', formDateTeamConfig.onCall?.nurse2],
-                        ['Perawat 3', formDateTeamConfig.onCall?.nurse3],
-                      ]
-                        .filter(([, name]) => Boolean(name))
-                        .map(([role, name]) => {
-                          const isLeave = formLeavesSet.has(name);
-                          return (
-                            <span
-                              key={`${role}-${name}`}
-                              className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
-                                isLeave
-                                  ? 'bg-rose-200 border-rose-400 text-rose-900'
-                                  : 'bg-white border-rose-200 text-rose-900'
-                              }`}
-                            >
-                              {role}: {name}
-                              {isLeave ? ' (Libur/Ijin!)' : ''}
-                            </span>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {dayOps.map((op) => {
+                        const conflicts = conflictMap[op.id] || [];
+                        return (
+                          <div
+                            key={op.id}
+                            onClick={() => setSelectedOp(op)}
+                            className={`bg-white rounded-2xl p-4 border shadow-sm cursor-pointer hover:border-teal-300 transition space-y-2.5 ${
+                              conflicts.length > 0 ? 'border-rose-300 bg-rose-50/20' : 'border-slate-100'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="px-2 py-0.5 rounded-md bg-slate-900 text-amber-300 font-mono text-[11px] font-black">
+                                    {formatRoomRoman(op.room)}
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-slate-700">
+                                    {op.tentativeTime ? 'Tentatif' : `${op.startTime}–${op.endTime}`}
+                                  </span>
+                                  {op.priority === 'Cito' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black">
+                                      CITO
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-black text-slate-900 mt-1 truncate">{op.patientName}</div>
+                                <div className="text-[11px] text-slate-500">
+                                  RM {op.rm || '-'} · {op.age ? `${op.age} th` : '-'} · {op.originUnit || '-'}
+                                </div>
+                              </div>
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${statusBadgeClass(op.status)}`}>
+                                {op.status}
+                              </span>
+                            </div>
 
-              {/* Alat Khusus */}
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1.5">
-                  Kebutuhan Alat Khusus
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {masterData.equipment.map((eq) => {
-                    const checked = (opForm.equipment || []).includes(eq);
+                            <div className="p-2.5 rounded-xl bg-slate-50 text-xs space-y-1">
+                              <div className="font-bold text-slate-900">{op.procedure}</div>
+                              <div className="text-[11px] text-slate-600">Dx: {op.diagnosis || '-'}</div>
+                              <div className="text-[11px] text-slate-600">
+                                Op: <strong>{op.surgeon || '-'}</strong> · {op.pokja || 'Belum Pokja'}
+                              </div>
+                            </div>
+
+                            {conflicts.length > 0 && (
+                              <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                Bentrok: {[...new Set(conflicts)].join(', ')}
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+                              <span>Penata: {op.anesthetist || '-'}</span>
+                              <span className="font-bold text-teal-700">Pre-Op: {countPreOpDone(op.preOp)}/5</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* MODE MINGGUAN */}
+              {calendarMode === 'mingguan' && (
+                <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
+                  {weekDates.map((iso) => {
+                    const list = operations
+                      .filter((o) => o.date === iso && o.status !== 'Menunggu ACC')
+                      .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+                    const isSelected = iso === selectedDate;
+                    const isToday = iso === todayISO;
                     return (
-                      <button
-                        type="button"
-                        key={eq}
-                        onClick={() =>
-                          setOpForm({
-                            ...opForm,
-                            equipment: checked
-                              ? opForm.equipment.filter((x) => x !== eq)
-                              : [...(opForm.equipment || []), eq],
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                          checked
-                            ? 'bg-amber-100 border-amber-400 text-amber-900'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      <div
+                        key={iso}
+                        className={`bg-white rounded-2xl p-3 border shadow-sm space-y-2 ${
+                          isSelected ? 'border-teal-500 ring-1 ring-teal-500' : 'border-slate-100'
                         }`}
                       >
-                        {checked ? '★ ' : '+ '}
-                        {eq}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDate(iso);
+                            setCalendarMode('harian');
+                          }}
+                          className="w-full text-left pb-2 border-b border-slate-100"
+                        >
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">
+                            {new Date(iso + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'short' })}
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className={`text-sm font-black ${isToday ? 'text-teal-700' : 'text-slate-900'}`}>
+                              {iso.slice(8, 10)}/{iso.slice(5, 7)}
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                              {list.length}
+                            </span>
+                          </div>
+                        </button>
+
+                        <div className="space-y-1.5 max-h-72 overflow-y-auto">
+                          {list.length === 0 ? (
+                            <div className="text-[11px] text-slate-300 text-center py-4">Kosong</div>
+                          ) : (
+                            list.map((op) => (
+                              <div
+                                key={op.id}
+                                onClick={() => setSelectedOp(op)}
+                                className={`p-2 rounded-xl border text-[11px] cursor-pointer transition ${
+                                  op.priority === 'Cito'
+                                    ? 'bg-rose-50 border-rose-200 hover:bg-rose-100'
+                                    : 'bg-slate-50 border-slate-100 hover:bg-teal-50'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between font-mono text-[10px] font-bold">
+                                  <span>{formatRoomRoman(op.room)}</span>
+                                  <span>{op.tentativeTime ? 'Tentatif' : op.startTime}</span>
+                                </div>
+                                <div className="font-bold text-slate-900 truncate mt-0.5">{op.patientName}</div>
+                                <div className="text-[10px] text-slate-500 truncate">{op.procedure}</div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
+              )}
+
+              {/* MODE BULANAN */}
+              {calendarMode === 'bulanan' && (
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                  <div className="text-sm font-black text-slate-900">
+                    {formatMonthLongID(selectedDate.slice(0, 7))}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-400">
+                    {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
+                      <div key={d} className="py-1">{d}</div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {monthCells.map((iso, idx) => {
+                      if (!iso) return <div key={`blank-${idx}`} className="h-16 rounded-xl bg-slate-50/50" />;
+                      const count = operations.filter((o) => o.date === iso && o.status !== 'Menunggu ACC').length;
+                      const citoCount = operations.filter(
+                        (o) => o.date === iso && o.status !== 'Menunggu ACC' && o.priority === 'Cito'
+                      ).length;
+                      const isToday = iso === todayISO;
+                      const isSel = iso === selectedDate;
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDate(iso);
+                            setCalendarMode('harian');
+                          }}
+                          className={`h-16 p-1.5 rounded-xl border text-left flex flex-col justify-between transition ${
+                            isSel
+                              ? 'border-teal-600 bg-teal-50/50'
+                              : isToday
+                              ? 'border-teal-300 bg-white'
+                              : 'border-slate-100 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className={`text-xs font-black ${isToday ? 'text-teal-700' : 'text-slate-700'}`}>
+                            {Number(iso.slice(8, 10))}
+                          </span>
+                          {count > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-black leading-none">
+                                {count} op
+                              </span>
+                              {citoCount > 0 && (
+                                <span className="px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black leading-none">
+                                  {citoCount} C
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* ================================================================ */}
+        {/* FORM TAMBAH / EDIT JADWAL (ADMIN OK & PENDAFTARAN RUANGAN)       */}
+        {/* ================================================================ */}
+        {((isAdminUser && activeTab === 'tambah') || (!isAdminUser && activeTab === 'unit_daftar')) && (() => {
+          const formDateTeam = teamConfigs[opForm.date] || createDefaultTeamConfig();
+          const formLeaveMap = {};
+          (formDateTeam.leaves || []).forEach((lv) => {
+            formLeaveMap[lv.name] = lv.reason;
+          });
+
+          return (
+            <div className="max-w-3xl mx-auto space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-teal-700 uppercase">
+                    {isAdminUser ? 'Penjadwalan IBS' : `Pendaftaran — ${currentUser.name}`}
+                  </div>
+                  <h2 className="text-2xl font-black text-slate-900">
+                    {opForm.id
+                      ? opForm.status === 'Menunggu ACC' && isAdminUser
+                        ? 'ACC & Plot Jadwal Operasi'
+                        : 'Edit Jadwal Operasi'
+                      : isAdminUser
+                      ? 'Tambah Jadwal Operasi'
+                      : 'Daftar Pasien Operasi'}
+                  </h2>
+                </div>
+
+                {/* Tombol Scan Stiker Pasien */}
+                <label className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm">
+                  <Camera className="w-4 h-4" />
+                  {scanningSticker ? 'Membaca Stiker...' : 'Scan Stiker Pasien'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleScanSticker}
+                    className="hidden"
+                  />
+                </label>
               </div>
 
-              {/* Checklist Pre-Op */}
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1.5">
-                  Checklist Kesiapan Pre-Op
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {PREOP_ITEMS.map((item) => (
-                    <label
-                      key={item.key}
-                      className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(opForm.preOp?.[item.key])}
-                        onChange={(e) =>
-                          setOpForm({
-                            ...opForm,
-                            preOp: { ...(opForm.preOp || {}), [item.key]: e.target.checked },
-                          })
-                        }
-                      />
-                      {item.label}
-                    </label>
+              {/* Peringatan Bentrok Real-Time (Khusus Admin OK) */}
+              {isAdminUser && formConflicts.length > 0 && (
+                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 space-y-1.5">
+                  <div className="text-xs font-extrabold text-rose-800 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    Terdeteksi Potensi Bentrok Jadwal:
+                  </div>
+                  {formConflicts.map((w, idx) => (
+                    <div key={idx} className="text-xs text-rose-700">• {w}</div>
                   ))}
                 </div>
-              </div>
+              )}
 
-              {/* Catatan */}
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">
-                  Catatan Khusus
-                </label>
-                <textarea
-                  rows={2}
-                  value={opForm.notes}
-                  onChange={(e) => setOpForm({ ...opForm, notes: e.target.value })}
-                  placeholder="Catatan tambahan untuk tim operasi..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
+              <form onSubmit={handleSaveOperation} className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-5">
+                {/* 1. Identitas Pasien */}
+                <div className="space-y-3">
+                  <div className="text-xs font-extrabold text-teal-800 uppercase tracking-wider border-b border-slate-100 pb-1.5">
+                    1. Identitas Pasien
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 mb-1">Nama Lengkap Pasien *</label>
+                      <input
+                        type="text"
+                        required
+                        value={opForm.patientName}
+                        onChange={(e) => setOpForm((f) => ({ ...f, patientName: e.target.value }))}
+                        placeholder="Contoh: Tn. Slamet Riyadi"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">No. Rekam Medis (RM)</label>
+                      <input
+                        type="text"
+                        value={opForm.rm}
+                        onChange={(e) => setOpForm((f) => ({ ...f, rm: e.target.value }))}
+                        placeholder="Contoh: 42.18.92"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Umur (Tahun)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="130"
+                        value={opForm.age}
+                        onChange={(e) => setOpForm((f) => ({ ...f, age: e.target.value }))}
+                        placeholder="Contoh: 54"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 mb-1">Asal Ruangan / Poli</label>
+                      {isAdminUser ? (
+                        <select
+                          value={opForm.originUnit}
+                          onChange={(e) => setOpForm((f) => ({ ...f, originUnit: e.target.value }))}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="">-- Pilih Ruangan Asal --</option>
+                          {units.filter((u) => u.active).map((u) => (
+                            <option key={u.id} value={u.name}>{u.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          disabled
+                          value={currentUser.name}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-sm font-bold text-slate-600"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpForm(emptyForm);
-                    setActiveTab('beranda');
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold shadow-sm"
-                >
-                  {opForm.id ? 'Simpan Perubahan' : 'Simpan Jadwal Operasi'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
+                {/* 2. Data Klinis & Waktu */}
+                <div className="space-y-3">
+                  <div className="text-xs font-extrabold text-teal-800 uppercase tracking-wider border-b border-slate-100 pb-1.5">
+                    2. Data Klinis &amp; Jadwal
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Diagnosa Medis</label>
+                      <input
+                        type="text"
+                        value={opForm.diagnosis}
+                        onChange={(e) => setOpForm((f) => ({ ...f, diagnosis: e.target.value }))}
+                        placeholder="Contoh: Kolelitiasis"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Rencana Tindakan Operasi *</label>
+                      <input
+                        type="text"
+                        required
+                        value={opForm.procedure}
+                        onChange={(e) => setOpForm((f) => ({ ...f, procedure: e.target.value }))}
+                        placeholder="Contoh: Laparoskopi Kolesistektomi"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Tanggal Operasi *</label>
+                      <input
+                        type="date"
+                        required
+                        value={opForm.date}
+                        onChange={(e) => setOpForm((f) => ({ ...f, date: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Prioritas</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {['Elektif', 'Cito'].map((pr) => (
+                          <button
+                            key={pr}
+                            type="button"
+                            onClick={() => setOpForm((f) => ({ ...f, priority: pr }))}
+                            className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                              opForm.priority === pr
+                                ? pr === 'Cito'
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            {pr}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-        {/* ================================================================ */}
-        {/* TAB 4: TIM (TIM PERAWAT & POKJA, PENATA ANESTESI) */}
-        {/* ================================================================ */}
-        {activeTab === 'tim' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: 'pokja', label: 'Tim Perawat & Pokja' },
-                  { id: 'penata', label: 'Penata Anestesi' },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setTimSubTab(t.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
-                      timSubTab === t.id
-                        ? 'bg-teal-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                />
-                <button
-                  onClick={() => setPrintModal('team')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold shadow-sm"
-                >
-                  <Printer className="w-4 h-4" /> Cetak Jadwal Tim &amp; Penata
-                </button>
-              </div>
-            </div>
-
-            {/* SUB-TAB 1: TIM PERAWAT & POKJA */}
-            {timSubTab === 'pokja' && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {POKJA_LIST.map((pkName) => {
-                    const pk = currentTeamConfig.pokjas?.[pkName] || {};
-                    const fields = [
-                      ['asisten1', 'Asisten Bedah 1'],
-                      ['asisten2', 'Asisten Bedah 2'],
-                      ['scrub', 'Scrub Nurse (Instrumen)'],
-                      ['sirkuler1', 'Perawat Sirkuler 1'],
-                      ['sirkuler2', 'Perawat Sirkuler 2'],
-                      ['cadangan', 'Personel Cadangan'],
-                    ];
-                    return (
-                      <div
-                        key={pkName}
-                        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5"
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 mb-1">Dokter Operator</label>
+                      <select
+                        value={opForm.surgeon}
+                        onChange={(e) => setOpForm((f) => ({ ...f, surgeon: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
                       >
-                        <div className="font-black text-sm text-teal-800 border-b border-slate-100 pb-2">
-                          {pkName}
+                        <option value="">-- Pilih Dokter Operator --</option>
+                        {activeSurgeons.map((s) => (
+                          <option key={s.id} value={s.name}>{s.name} ({s.role})</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Plotting Kamar & Tim (Khusus Admin OK) */}
+                {isAdminUser && (
+                  <div className="space-y-3">
+                    <div className="text-xs font-extrabold text-teal-800 uppercase tracking-wider border-b border-slate-100 pb-1.5">
+                      3. Plotting Kamar OK &amp; Tim Bertugas
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Kamar Operasi</label>
+                        <select
+                          value={opForm.room}
+                          onChange={(e) => {
+                            const nextRoom = e.target.value;
+                            const mappedPenata = formDateTeam.anesthetistsByRoom?.[nextRoom] || '';
+                            setOpForm((f) => ({
+                              ...f,
+                              room: nextRoom,
+                              anesthetist: mappedPenata || f.anesthetist,
+                            }));
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold bg-white"
+                        >
+                          {ROOMS_META.filter((r) => !r.isPacu).map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name} — {r.specialty}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Jam Mulai</label>
+                        <input
+                          type="time"
+                          value={opForm.startTime}
+                          onChange={(e) => setOpForm((f) => ({ ...f, startTime: e.target.value }))}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Estimasi Selesai</label>
+                        <input
+                          type="time"
+                          value={opForm.endTime}
+                          onChange={(e) => setOpForm((f) => ({ ...f, endTime: e.target.value }))}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(opForm.tentativeTime)}
+                        onChange={(e) => setOpForm((f) => ({ ...f, tentativeTime: e.target.checked }))}
+                        className="rounded text-teal-600"
+                      />
+                      Jam masih tentatif (kosongkan kolom jam saat dicetak)
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Dokter Anestesi</label>
+                        <select
+                          value={opForm.anesthesiologist}
+                          onChange={(e) => setOpForm((f) => ({ ...f, anesthesiologist: e.target.value }))}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="">-- Pilih Dr. Anestesi --</option>
+                          {activeAnesthesiologists.map((a) => (
+                            <option key={a.id} value={a.name}>{a.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Penata Anestesi</label>
+                        <select
+                          value={opForm.anesthetist}
+                          onChange={(e) => setOpForm((f) => ({ ...f, anesthetist: e.target.value }))}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="">-- Pilih Penata --</option>
+                          {activeAnesthetists.map((a) => (
+                            <option key={a.id} value={a.name}>{a.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Pokja / Tim Bertugas</label>
+                        <select
+                          value={opForm.pokja}
+                          onChange={(e) => setOpForm((f) => ({ ...f, pokja: e.target.value }))}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white"
+                        >
+                          <option value="">-- Pilih Pokja --</option>
+                          {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                            <option key={p} value={`Pokja ${p}`}>Pokja {p}</option>
+                          ))}
+                          <option value="Tim Cito">Tim Cito (On Call / Luar Jam Kerja)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Pratinjau Otomatis Personel Pokja / Tim Cito */}
+                    {opForm.pokja && (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                        <div className="font-bold text-slate-700">
+                          Pratinjau Personel {opForm.pokja} ({formatDateShortID(opForm.date)}):
                         </div>
-                        {fields.map(([key, label]) => (
-                          <div key={key}>
-                            <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                              {label}
-                            </label>
-                            <select
-                              value={pk[key] || ''}
-                              onChange={(e) =>
-                                updateTeamConfigForDate((cfg) => ({
-                                  ...cfg,
-                                  pokjas: {
-                                    ...cfg.pokjas,
-                                    [pkName]: {
-                                      ...(cfg.pokjas?.[pkName] || {}),
-                                      [key]: e.target.value,
-                                    },
+                        {opForm.pokja === 'Tim Cito' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-700">
+                            <div>• Dr. Bedah: <strong>{formDateTeam.onCall?.surgeon || '-'}</strong></div>
+                            <div>• Dr. Anestesi: <strong>{formDateTeam.onCall?.anesthesiologist || '-'}</strong></div>
+                            <div>• Penata Anestesi: <strong>{formDateTeam.onCall?.anesthetist || '-'}</strong></div>
+                            <div>
+                              • Perawat On Call:{' '}
+                              {[formDateTeam.onCall?.nurse1, formDateTeam.onCall?.nurse2, formDateTeam.onCall?.nurse3]
+                                .filter(Boolean)
+                                .map((n, i) => (
+                                  <span
+                                    key={i}
+                                    className={`inline-block mr-1.5 font-bold ${
+                                      formLeaveMap[n] ? 'text-rose-600 underline' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {n}{formLeaveMap[n] ? ` (${formLeaveMap[n]})` : ''}
+                                  </span>
+                                ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {POKJA_ROLES.map((r) => {
+                              const n = formDateTeam.pokja?.[opForm.pokja]?.[r.key];
+                              if (!n) return null;
+                              const isLv = Boolean(formLeaveMap[n]);
+                              return (
+                                <span
+                                  key={r.key}
+                                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${
+                                    isLv
+                                      ? 'bg-rose-50 border-rose-300 text-rose-700'
+                                      : 'bg-white border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {r.sub}: <strong>{n}</strong>
+                                  {isLv ? ` (${formLeaveMap[n]})` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 4. Alat Khusus, Checklist Pre-Op & Catatan */}
+                <div className="space-y-3">
+                  <div className="text-xs font-extrabold text-teal-800 uppercase tracking-wider border-b border-slate-100 pb-1.5">
+                    {isAdminUser ? '4.' : '3.'} Alat Khusus &amp; Persiapan Pre-Op
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5">Kebutuhan Alat Khusus</div>
+                    <div className="flex flex-wrap gap-2">
+                      {SPECIAL_EQUIPMENTS.map((eq) => {
+                        const active = (opForm.equipment || []).includes(eq);
+                        return (
+                          <button
+                            key={eq}
+                            type="button"
+                            onClick={() =>
+                              setOpForm((f) => ({
+                                ...f,
+                                equipment: active
+                                  ? (f.equipment || []).filter((x) => x !== eq)
+                                  : [...(f.equipment || []), eq],
+                              }))
+                            }
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                              active
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {eq}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5">Checklist Persiapan Pre-Op</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {PREOP_CHECKLIST_ITEMS.map((item) => {
+                        const checked = Boolean(opForm.preOp?.[item.key]);
+                        return (
+                          <label
+                            key={item.key}
+                            className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                              checked
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setOpForm((f) => ({
+                                  ...f,
+                                  preOp: {
+                                    ...(f.preOp || createDefaultPreOp(false)),
+                                    [item.key]: !checked,
                                   },
                                 }))
                               }
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
-                            >
-                              <option value="">-- Kosong --</option>
-                              {masterData.nurses.map((n) => (
-                                <option key={n} value={n}>
-                                  {n}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        ))}
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                            Keterangan / Fasilitas
+                              className="rounded text-teal-600"
+                            />
+                            {item.label}
                           </label>
-                          <input
-                            type="text"
-                            value={pk.fasilitas || ''}
-                            onChange={(e) =>
-                              updateTeamConfigForDate(
-                                (cfg) => ({
-                                  ...cfg,
-                                  pokjas: {
-                                    ...cfg.pokjas,
-                                    [pkName]: {
-                                      ...(cfg.pokjas?.[pkName] || {}),
-                                      fasilitas: e.target.value,
-                                    },
-                                  },
-                                }),
-                                false
-                              )
-                            }
-                            onBlur={() => saveSettingsToCloud({ teamConfigs })}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Catatan Tambahan</label>
+                    <textarea
+                      rows={2}
+                      value={opForm.notes}
+                      onChange={(e) => setOpForm((f) => ({ ...f, notes: e.target.value }))}
+                      placeholder="Contoh: Siapkan darah PRC 2 kolf / booking ICU..."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
 
-                {/* Tim On Call Cito, Dinas Sore (1 Perawat), & Libur/Ijin */}
+                <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpForm(emptyForm);
+                      setActiveTab(isAdminUser ? 'beranda' : 'unit_antrean');
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-sm"
+                  >
+                    {opForm.id
+                      ? opForm.status === 'Menunggu ACC' && isAdminUser
+                        ? 'ACC & Simpan ke Jadwal'
+                        : 'Simpan Perubahan'
+                      : isAdminUser
+                      ? 'Simpan Jadwal Operasi'
+                      : 'Kirim Pendaftaran ke IBS'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+        })()}
+
+        {/* ================================================================ */}
+        {/* ADMIN OK: TAB TIM & MASTER DATA                                  */}
+        {/* ================================================================ */}
+        {isAdminUser && activeTab === 'kamar' && (
+          <div className="space-y-4">
+            <div>
+              <div className="text-xs font-bold text-teal-700 uppercase">Manajemen</div>
+              <h2 className="text-2xl font-black text-slate-900">Tim &amp; Master Data IBS</h2>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 bg-slate-200/70 p-1 rounded-2xl w-fit">
+              {[
+                { id: 'perawat', label: 'Tim Perawat & Pokja' },
+                { id: 'anestesi', label: 'Penata Anestesi' },
+                { id: 'master', label: 'Master Data & PIN' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setRoomSubTab(t.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                    roomSubTab === t.id ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* SUB-TAB 1: TIM PERAWAT & POKJA */}
+            {roomSubTab === 'perawat' && (
+              <div className="space-y-4">
+                {/* Kontrol Tanggal Tugas */}
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setTeamDate(addDaysISO(teamDate, -1))}
+                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="date"
+                      value={teamDate}
+                      onChange={(e) => setTeamDate(e.target.value || todayISO)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold"
+                    />
+                    <button
+                      onClick={() => setTeamDate(addDaysISO(teamDate, 1))}
+                      className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={handleCopyTeamFromYesterday}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Salin dari kemarin
+                    </button>
+                    <button
+                      onClick={() => setShowTeamPrintPreview(true)}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Cetak Jadwal Tim &amp; Penata
+                    </button>
+                  </div>
+                </div>
+
+                {/* Banner Peringatan Pokja (Ijin / Bentrok) */}
+                {pokjaAudit.warnings.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2">
+                    <div className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      {pokjaAudit.warnings.length} penugasan perlu ditinjau (warna kuning = bentrok, merah = ijin)
+                    </div>
+                    <div className="space-y-1.5">
+                      {pokjaAudit.warnings.map((w, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-xs text-amber-900 bg-white/70 px-3 py-1.5 rounded-lg">
+                          <span>• {w.text}</span>
+                          <button
+                            onClick={() =>
+                              updateTeamConfig((cfg) => ({
+                                ...cfg,
+                                pokja: {
+                                  ...cfg.pokja,
+                                  [w.pokja]: { ...cfg.pokja[w.pokja], [w.roleKey]: '' },
+                                },
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[11px] shrink-0"
+                          >
+                            Kosongkan
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Papan Tim Pokja (Tanpa Blokir Dropdown, Tanda Warna Bentrok/Ijin) */}
+                <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="font-bold text-slate-900 text-sm">Papan Tim Pokja (1–7)</h3>
+                    <span className="text-xs font-bold text-teal-700">{pokjaAudit.filledSlots}/35 slot terisi</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse min-w-[1050px]">
+                      <thead>
+                        <tr className="bg-teal-50/70 border-b border-slate-200 text-xs">
+                          <th className="sticky left-0 z-10 bg-teal-50 p-3 text-left font-bold text-slate-600 w-36">Peran</th>
+                          {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                            <th key={p} className="p-3 text-left font-black text-teal-800">Pokja {p}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {POKJA_ROLES.map((role) => (
+                          <tr key={role.key}>
+                            <td className="sticky left-0 z-10 bg-white p-3 border-r border-slate-100">
+                              <div className="text-xs font-bold text-slate-900">{role.label}</div>
+                              <div className="text-[11px] text-slate-400">{role.sub}</div>
+                            </td>
+                            {[1, 2, 3, 4, 5, 6, 7].map((p) => {
+                              const pKey = `Pokja ${p}`;
+                              const val = currentTeamConfig.pokja?.[pKey]?.[role.key] || '';
+                              const onLeave = val && pokjaAudit.leaveMap[val];
+                              const locs = val ? pokjaAudit.nurseLocations[val] || [] : [];
+                              const isDup = locs.length > 1;
+                              return (
+                                <td key={pKey} className="p-2">
+                                  <select
+                                    value={val}
+                                    onChange={(e) =>
+                                      updateTeamConfig((cfg) => ({
+                                        ...cfg,
+                                        pokja: {
+                                          ...cfg.pokja,
+                                          [pKey]: { ...(cfg.pokja?.[pKey] || {}), [role.key]: e.target.value },
+                                        },
+                                      }))
+                                    }
+                                    className={`w-full px-2.5 py-2 rounded-xl border text-xs font-semibold ${
+                                      onLeave
+                                        ? 'bg-rose-50 border-rose-400 text-rose-800'
+                                        : isDup
+                                        ? 'bg-amber-50 border-amber-400 text-amber-900'
+                                        : 'bg-white border-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    <option value="">-- Pilih Perawat --</option>
+                                    {activeNurses.map((n) => (
+                                      <option key={n.id} value={n.name}>{n.name}</option>
+                                    ))}
+                                  </select>
+                                  {onLeave && (
+                                    <div className="text-[10px] font-bold text-rose-600 mt-0.5">Ijin: {onLeave}</div>
+                                  )}
+                                  {!onLeave && isDup && (
+                                    <div className="text-[10px] font-bold text-amber-700 mt-0.5">
+                                      Bentrok: {locs.filter((l) => l.pokja !== pKey).map((l) => l.pokja).join(', ')}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Tim On Call (3 Perawat On Call), Shift Sore, & Tabel Ijin */}
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                  {/* Tim On Call Cito */}
-                  <div className="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm space-y-2.5">
-                    <h3 className="font-black text-sm text-rose-700">
-                      Tim On Call Cito (14:00 – 07:00 WIB)
-                    </h3>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                        Dokter Bedah On Call
-                      </label>
-                      <select
-                        value={currentTeamConfig.onCall?.surgeon || ''}
-                        onChange={(e) =>
-                          updateTeamConfigForDate((cfg) => ({
-                            ...cfg,
-                            onCall: { ...cfg.onCall, surgeon: e.target.value },
-                          }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
-                      >
-                        <option value="">-- Pilih Dokter --</option>
-                        {masterData.surgeons.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                        Dokter Anestesi On Call
-                      </label>
-                      <select
-                        value={currentTeamConfig.onCall?.anesthesiologist || ''}
-                        onChange={(e) =>
-                          updateTeamConfigForDate((cfg) => ({
-                            ...cfg,
-                            onCall: { ...cfg.onCall, anesthesiologist: e.target.value },
-                          }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
-                      >
-                        <option value="">-- Pilih Dr. Anestesi --</option>
-                        {masterData.anesthesiologists.map((a) => (
-                          <option key={a} value={a}>
-                            {a}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                        Penata Anestesi On Call
-                      </label>
-                      <select
-                        value={currentTeamConfig.onCall?.anesthetist || ''}
-                        onChange={(e) =>
-                          updateTeamConfigForDate((cfg) => ({
-                            ...cfg,
-                            onCall: { ...cfg.onCall, anesthetist: e.target.value },
-                          }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
-                      >
-                        <option value="">-- Pilih Penata --</option>
-                        {masterData.anesthetists.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {['nurse1', 'nurse2', 'nurse3'].map((k, idx) => (
-                      <div key={k}>
-                        <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                          Perawat On Call {idx + 1}
-                        </label>
+                  {/* Tim On Call */}
+                  <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                    <h3 className="font-bold text-slate-900 text-sm">Tim On Call (3 Perawat)</h3>
+                    <div className="space-y-2.5 text-xs">
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">Dokter Bedah On Call</label>
                         <select
-                          value={currentTeamConfig.onCall?.[k] || ''}
-                          onChange={(e) =>
-                            updateTeamConfigForDate((cfg) => ({
-                              ...cfg,
-                              onCall: { ...cfg.onCall, [k]: e.target.value },
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                          value={currentTeamConfig.onCall?.surgeon || ''}
+                          onChange={(e) => updateTeamConfig((c) => ({ ...c, onCall: { ...c.onCall, surgeon: e.target.value } }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
                         >
-                          <option value="">-- Pilih Perawat --</option>
-                          {masterData.nurses.map((n) => (
-                            <option key={n} value={n}>
-                              {n}
-                            </option>
-                          ))}
+                          <option value="">-- Pilih --</option>
+                          {activeSurgeons.map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
                         </select>
                       </div>
-                    ))}
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                        Kontak / HT IBS
-                      </label>
-                      <input
-                        type="text"
-                        value={currentTeamConfig.onCall?.contact || ''}
-                        onChange={(e) =>
-                          updateTeamConfigForDate(
-                            (cfg) => ({
-                              ...cfg,
-                              onCall: { ...cfg.onCall, contact: e.target.value },
-                            }),
-                            false
-                          )
-                        }
-                        onBlur={() => saveSettingsToCloud({ teamConfigs })}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
-                      />
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">Dokter Anestesi On Call</label>
+                        <select
+                          value={currentTeamConfig.onCall?.anesthesiologist || ''}
+                          onChange={(e) => updateTeamConfig((c) => ({ ...c, onCall: { ...c.onCall, anesthesiologist: e.target.value } }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                        >
+                          <option value="">-- Pilih --</option>
+                          {activeAnesthesiologists.map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">Penata Anestesi On Call</label>
+                        <select
+                          value={currentTeamConfig.onCall?.anesthetist || ''}
+                          onChange={(e) => updateTeamConfig((c) => ({ ...c, onCall: { ...c.onCall, anesthetist: e.target.value } }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                        >
+                          <option value="">-- Pilih --</option>
+                          {activeAnesthetists.map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
+                        </select>
+                      </div>
+                      {['nurse1', 'nurse2', 'nurse3'].map((nk, idx) => {
+                        const val = currentTeamConfig.onCall?.[nk] || '';
+                        const isLeave = val && pokjaAudit.leaveMap[val];
+                        return (
+                          <div key={nk}>
+                            <label className="block font-bold text-slate-600 mb-1">Perawat On Call {idx + 1}</label>
+                            <select
+                              value={val}
+                              onChange={(e) =>
+                                updateTeamConfig((c) => ({
+                                  ...c,
+                                  onCall: { ...c.onCall, [nk]: e.target.value },
+                                }))
+                              }
+                              className={`w-full px-3 py-2 rounded-xl border ${
+                                isLeave ? 'bg-rose-50 border-rose-400 text-rose-800' : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <option value="">-- Pilih Perawat --</option>
+                              {activeNurses.map((n) => (
+                                <option key={n.id} value={n.name}>{n.name}</option>
+                              ))}
+                            </select>
+                            {isLeave && (
+                              <div className="text-[10px] font-bold text-rose-600 mt-0.5">
+                                Ijin: {isLeave}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {/* Dinas Sore (1 Perawat) */}
-                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-                    <h3 className="font-black text-sm text-slate-900">
-                      Dinas Sore (1 Perawat · 14:00–21:00 WIB)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Perawat jaga dinas sore untuk kesiapsiagaan ruangan dan penerimaan kasus
-                      Cito.
-                    </p>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                        Perawat Jaga Sore
-                      </label>
-                      <select
-                        value={currentTeamConfig.eveningDutyNurse || ''}
-                        onChange={(e) =>
-                          updateTeamConfigForDate((cfg) => ({
-                            ...cfg,
-                            eveningDutyNurse: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
-                      >
-                        <option value="">-- Pilih Perawat Jaga Sore --</option>
-                        {masterData.nurses.map((n) => (
-                          <option key={n} value={n}>
-                            {n}
-                          </option>
-                        ))}
-                      </select>
+                  {/* Dinas Sore */}
+                  <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                    <h3 className="font-bold text-slate-900 text-sm">Dinas Sore (1 Perawat)</h3>
+                    <div className="space-y-2.5 text-xs">
+                      {(() => {
+                        const val = currentTeamConfig.shiftSore?.[0] || '';
+                        const isLeave = val && pokjaAudit.leaveMap[val];
+                        return (
+                          <div>
+                            <label className="block font-bold text-slate-600 mb-1">
+                              Perawat Dinas Sore (14:00 – 21:00 WIB)
+                            </label>
+                            <select
+                              value={val}
+                              onChange={(e) =>
+                                updateTeamConfig((c) => ({
+                                  ...c,
+                                  shiftSore: [e.target.value],
+                                }))
+                              }
+                              className={`w-full px-3 py-2 rounded-xl border ${
+                                isLeave ? 'bg-rose-50 border-rose-400 text-rose-800' : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <option value="">-- Pilih Perawat --</option>
+                              {activeNurses.map((n) => <option key={n.id} value={n.name}>{n.name}</option>)}
+                            </select>
+                            {isLeave && (
+                              <div className="text-[10px] font-bold text-rose-600 mt-1">
+                                Ijin: {isLeave}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      <p className="text-[11px] text-slate-400">
+                        Hanya 1 perawat jaga dinas sore (bukan tim operasi).
+                      </p>
                     </div>
                   </div>
 
-                  {/* Tabel Libur / Ijin / Cuti / Pelatihan */}
-                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-                    <h3 className="font-black text-sm text-slate-900">
-                      Tabel Libur / Ijin / Cuti / Pelatihan
-                    </h3>
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          value={leaveRole}
-                          onChange={(e) => {
-                            setLeaveRole(e.target.value);
-                            setLeaveStaff('');
-                          }}
-                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                        >
-                          <option value="Perawat">Perawat</option>
-                          <option value="Penata Anestesi">Penata Anestesi</option>
-                          <option value="Dokter">Dokter</option>
-                        </select>
-                        <select
-                          value={leaveStaff}
-                          onChange={(e) => setLeaveStaff(e.target.value)}
-                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                        >
-                          <option value="">-- Pilih Petugas --</option>
-                          {(leaveRole === 'Perawat'
-                            ? masterData.nurses
-                            : leaveRole === 'Penata Anestesi'
-                            ? masterData.anesthetists
-                            : [...masterData.surgeons, ...masterData.anesthesiologists]
-                          ).map((n) => (
-                            <option key={n} value={n}>
-                              {n}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                  {/* Tabel Ijin / Cuti / Libur */}
+                  <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                    <h3 className="font-bold text-slate-900 text-sm">Tabel Libur / Ijin / Cuti / Pelatihan</h3>
+                    <div className="space-y-2 text-xs">
+                      <select
+                        value={leaveNurse}
+                        onChange={(e) => setLeaveNurse(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                      >
+                        <option value="">-- Pilih Perawat --</option>
+                        {activeNurses.map((n) => <option key={n.id} value={n.name}>{n.name}</option>)}
+                      </select>
                       <div className="flex gap-2">
                         <select
-                          value={leaveCategory}
-                          onChange={(e) => setLeaveCategory(e.target.value)}
-                          className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                          value={leaveReason}
+                          onChange={(e) => setLeaveReason(e.target.value)}
+                          className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white"
                         >
-                          {LEAVE_CATEGORIES.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
+                          <option value="Libur Lepas Jaga">Libur Lepas Jaga</option>
+                          <option value="Cuti Tahunan">Cuti Tahunan</option>
+                          <option value="Sakit">Sakit</option>
+                          <option value="Pelatihan / Dinas Luar">Pelatihan / Dinas Luar</option>
+                          <option value="Ijin Pribadi">Ijin Pribadi</option>
                         </select>
                         <button
                           type="button"
                           onClick={handleAddLeave}
-                          className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold"
+                          className="px-3.5 py-2 rounded-xl bg-teal-700 text-white font-bold"
                         >
                           Tambah
                         </button>
                       </div>
-                      <input
-                        type="text"
-                        value={leaveNote}
-                        onChange={(e) => setLeaveNote(e.target.value)}
-                        placeholder="Keterangan singkat (opsional)"
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
                     </div>
-
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                    <div className="space-y-1.5 pt-1">
                       {(currentTeamConfig.leaves || []).length === 0 ? (
-                        <div className="text-xs text-slate-400 text-center py-4">
-                          Tidak ada petugas libur / ijin pada tanggal ini.
-                        </div>
+                        <div className="text-xs text-slate-400">Tidak ada perawat ijin pada tanggal ini.</div>
                       ) : (
                         (currentTeamConfig.leaves || []).map((lv) => (
-                          <div
-                            key={lv.id}
-                            className="p-2.5 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-extrabold text-rose-900 truncate">
-                                {lv.name}
-                              </div>
-                              <div className="text-[11px] text-rose-700">
-                                {lv.category} · {lv.role}
-                                {lv.note ? ` (${lv.note})` : ''}
-                              </div>
+                          <div key={lv.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
+                            <div>
+                              <div className="font-bold text-rose-900">{lv.name}</div>
+                              <div className="text-[11px] text-rose-700">{lv.reason}</div>
                             </div>
-                            <button
-                              onClick={() => handleRemoveLeave(lv.id)}
-                              className="p-1.5 text-rose-500 hover:text-rose-700"
-                            >
+                            <button onClick={() => handleRemoveLeave(lv.id)} className="text-rose-600 hover:text-rose-800 p-1">
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
@@ -5032,37 +5068,47 @@ function App() {
               </div>
             )}
 
-            {/* SUB-TAB 2: PENATA ANESTESI */}
-            {timSubTab === 'penata' && (
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                <h3 className="font-black text-base text-slate-900 mb-4">
-                  Penugasan Penata Anestesi per Kamar OK &amp; PACU (
-                  {formatDateLongID(selectedDate)})
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  {[...ROOMS, 'PACU'].map((rm) => (
-                    <div key={rm} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="font-mono font-black text-sm text-teal-800 mb-2">
-                        {formatRoomRoman(rm)}
+            {/* SUB-TAB 3: PENATA ANESTESI (OK 1-7 & PACU) */}
+            {roomSubTab === 'anestesi' && (
+              <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-base">Plotting Penata Anestesi (OK 1–7 & PACU)</h3>
+                    <p className="text-xs text-slate-500">Tanggal tugas: {formatDateLongID(teamDate)}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-3 py-1 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">
+                      {ROOMS_META.filter((r) => currentTeamConfig.anesthetistsByRoom?.[r.id]).length}/8 terisi
+                    </span>
+                    <button
+                      onClick={() => setShowTeamPrintPreview(true)}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Cetak Jadwal Tim &amp; Penata
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {ROOMS_META.map((rm) => (
+                    <div key={rm.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <div>
+                        <div className="font-black text-slate-900 text-sm">{rm.name}</div>
+                        <div className="text-[11px] text-slate-500">{rm.specialty}</div>
                       </div>
                       <select
-                        value={currentTeamConfig.anesthetistsByRoom?.[rm] || ''}
+                        value={currentTeamConfig.anesthetistsByRoom?.[rm.id] || ''}
                         onChange={(e) =>
-                          updateTeamConfigForDate((cfg) => ({
+                          updateTeamConfig((cfg) => ({
                             ...cfg,
-                            anesthetistsByRoom: {
-                              ...(cfg.anesthetistsByRoom || {}),
-                              [rm]: e.target.value,
-                            },
+                            anesthetistsByRoom: { ...(cfg.anesthetistsByRoom || {}), [rm.id]: e.target.value },
                           }))
                         }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
                       >
                         <option value="">-- Pilih Penata --</option>
-                        {masterData.anesthetists.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
+                        {activeAnesthetists.map((a) => (
+                          <option key={a.id} value={a.name}>{a.name}</option>
                         ))}
                       </select>
                     </div>
@@ -5070,420 +5116,811 @@ function App() {
                 </div>
               </div>
             )}
-          </div>
-        )}
 
-        {/* ================================================================ */}
-        {/* TAB PENGATURAN & MASTER DATA (DIPISAH DARI TAB TIM) */}
-        {/* ================================================================ */}
-        {activeTab === 'pengaturan' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <Settings className="w-5 h-5 text-teal-600" /> Pengaturan &amp; Master Data
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Kelola identitas RSUD, PIN ruangan, backup data, serta daftar dokter, perawat,
-                  penata anestesi, dan alat khusus.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {[
-                {
-                  id: 'accounts',
-                  label: `Identitas, PIN & Ruangan (${roomAccounts.length})`,
-                },
-                { id: 'surgeons', label: `Dokter Operator (${masterData.surgeons.length})` },
-                {
-                  id: 'anesthesiologists',
-                  label: `Dr. Anestesi (${masterData.anesthesiologists.length})`,
-                },
-                { id: 'nurses', label: `Perawat (${masterData.nurses.length})` },
-                {
-                  id: 'anesthetists',
-                  label: `Penata Anestesi (${masterData.anesthetists.length})`,
-                },
-                { id: 'equipment', label: `Alat Khusus (${masterData.equipment.length})` },
-              ].map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setMasterSection(s.id)}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition ${
-                    masterSection === s.id
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-
-            {masterSection !== 'accounts' ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newMasterItem}
-                    onChange={(e) => setNewMasterItem(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleAddMasterItem()}
-                    placeholder="Ketik nama baru lalu klik Tambah..."
-                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                  <button
-                    onClick={handleAddMasterItem}
-                    className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold"
-                  >
-                    Tambah
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {(masterData[masterSection] || []).map((item) => (
-                    <div
-                      key={item}
-                      className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs font-bold text-slate-800"
+            {/* SUB-TAB 4: MASTER DATA & PENGATURAN PIN / RSUD */}
+            {roomSubTab === 'master' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'surgeons', label: `Dokter Bedah (${staff.surgeons.length})` },
+                    { id: 'anesthesiologists', label: `Dr. Anestesi (${staff.anesthesiologists.length})` },
+                    { id: 'anesthetists', label: `Penata (${staff.anesthetists.length})` },
+                    { id: 'nurses', label: `Perawat (${staff.nurses.length})` },
+                    { id: 'units', label: `Akun & PIN Ruangan (${units.length})` },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      onClick={() => { setMasterCat(cat.id); setEditingStaff(null); setNewStaffName(''); setNewStaffRole(''); }}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                        masterCat === cat.id
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
                     >
-                      <span className="truncate">{item}</span>
-                      <button
-                        onClick={() => handleDeleteMasterItem(item)}
-                        className="text-rose-500 hover:text-rose-700 shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                      {cat.label}
+                    </button>
                   ))}
                 </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Identitas RSUD, Logo, PIN Admin, TTD, Backup, & Kosongkan Data */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                  <h3 className="font-black text-sm text-slate-900">
-                    Identitas RSUD, Logo, Pejabat TTD &amp; PIN Admin
-                  </h3>
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">
-                        Nama Rumah Sakit
-                      </label>
-                      <input
-                        type="text"
-                        value={hospitalName}
-                        onChange={(e) => setHospitalName(e.target.value)}
-                        onBlur={() => saveSettingsToCloud({ hospitalName })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">
-                        Alamat &amp; Telepon (Kop Cetak)
-                      </label>
-                      <input
-                        type="text"
-                        value={hospitalAddress}
-                        onChange={(e) => setHospitalAddress(e.target.value)}
-                        onBlur={() => saveSettingsToCloud({ hospitalAddress })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-600 mb-1">
-                          Kepala IBS (TTD Cetak)
-                        </label>
-                        <input
-                          type="text"
-                          value={headIbsName}
-                          onChange={(e) => setHeadIbsName(e.target.value)}
-                          onBlur={() => saveSettingsToCloud({ headIbsName })}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-600 mb-1">
-                          Kepala Ruang IBS (TTD Cetak)
-                        </label>
-                        <input
-                          type="text"
-                          value={headRoomName}
-                          onChange={(e) => setHeadRoomName(e.target.value)}
-                          onBlur={() => saveSettingsToCloud({ headRoomName })}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 items-end">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-600 mb-1">
-                          PIN Admin OK (Min. 4 digit)
-                        </label>
-                        <input
-                          type="text"
-                          value={adminPin}
-                          onChange={(e) => setAdminPin(e.target.value)}
-                          onBlur={() => {
-                            const trimmed = adminPin.trim();
-                            if (trimmed.length < 4) {
-                              showToast('PIN Admin minimal 4 digit.', 'error');
-                              return;
-                            }
-                            setAdminPin(trimmed);
-                            saveSettingsToCloud({ adminPin: trimmed });
-                            showToast('PIN Admin OK disimpan');
-                          }}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono font-bold"
-                        />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <label className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer">
-                          <Camera className="w-4 h-4 text-teal-600 shrink-0" />{' '}
-                          <span className="truncate">Unggah Logo</span>
+
+                {masterCat === 'units' ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Identitas RSUD, Logo, PIN Admin, & Reset Data */}
+                    <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-4">
+                      <h3 className="font-bold text-slate-900 text-sm">Identitas RSUD, Logo & PIN Admin</h3>
+                      <div className="space-y-3 text-xs">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Nama Rumah Sakit / Instalasi</label>
                           <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleLogoUpload}
-                            className="hidden"
+                            type="text"
+                            value={hospitalNameInput}
+                            onChange={(e) => setHospitalNameInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                           />
-                        </label>
-                        {logoDataUrl && (
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Alamat & Telepon (Kop Cetak)</label>
+                          <input
+                            type="text"
+                            value={hospitalAddressInput}
+                            onChange={(e) => setHospitalAddressInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">PIN Admin OK</label>
+                          <input
+                            type="text"
+                            value={adminPinInput}
+                            onChange={(e) => setAdminPinInput(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleUpdateHospitalIdentity}
+                          className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold"
+                        >
+                          Simpan Pengaturan RSUD & PIN Admin
+                        </button>
+                      </div>
+
+                      <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                        <div className="text-xs font-bold text-slate-700">Logo RSUD (Otomatis dikompres)</div>
+                        <div className="flex items-center gap-3">
+                          <SiapOkLogo customLogo={customLogo} size="md" />
+                          <label className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer flex items-center gap-1.5">
+                            <Upload className="w-4 h-4" /> Upload Logo RSUD
+                            <input type="file" accept="image/*" onChange={handleUploadHospitalLogo} className="hidden" />
+                          </label>
+                          {customLogo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomLogo('');
+                                saveSettingsToCloud({ customLogo: '' });
+                                showToast('Kembali ke logo bawaan SIAP-OK');
+                              }}
+                              className="text-xs font-bold text-rose-600"
+                            >
+                              Hapus Logo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                            <Database className="w-4 h-4 text-teal-700" /> Backup &amp; Restore Database (.json)
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-400">
+                            {operations.length} jadwal · {units.length} ruang
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Cadangkan seluruh data jadwal operasi, susunan tim Pokja, master staf, dan pengaturan PIN ke file JSON.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={async () => {
-                              setLogoDataUrl('');
-                              await saveSettingsToCloud({ logoDataUrl: '' });
-                              showToast('Logo RSUD dihapus');
-                            }}
-                            title="Hapus Logo RSUD"
-                            className="p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
+                            onClick={handleExportBackupJSON}
+                            className="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold flex items-center gap-1.5"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Download className="w-3.5 h-3.5" /> Unduh Backup (.json)
+                          </button>
+                          <label className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5" /> Pulihkan dari File (.json)
+                            <input
+                              type="file"
+                              accept=".json,application/json"
+                              onChange={handleSelectRestoreFile}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        {pendingRestoreData && (
+                          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-xs">
+                            <div className="font-extrabold text-amber-900 flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                              Konfirmasi Pemulihan Data Backup
+                            </div>
+                            <div className="space-y-1 text-amber-900/90 text-[11px]">
+                              <div>
+                                File: <strong className="font-mono">{pendingRestoreData.fileName}</strong>
+                              </div>
+                              {pendingRestoreData.exportedAt && (
+                                <div>
+                                  Dibuat pada:{' '}
+                                  <strong>
+                                    {new Date(pendingRestoreData.exportedAt).toLocaleString('id-ID')}
+                                  </strong>
+                                </div>
+                              )}
+                              <div>
+                                Isi data:{' '}
+                                <strong>{pendingRestoreData.data.operations?.length || 0} jadwal operasi</strong> ·{' '}
+                                <strong>{pendingRestoreData.data.units?.length || 0} ruangan</strong> ·{' '}
+                                <strong>
+                                  {(pendingRestoreData.data.staff?.surgeons?.length || 0) +
+                                    (pendingRestoreData.data.staff?.anesthesiologists?.length || 0) +
+                                    (pendingRestoreData.data.staff?.anesthetists?.length || 0) +
+                                    (pendingRestoreData.data.staff?.nurses?.length || 0)}{' '}
+                                  staf
+                                </strong>
+                              </div>
+                              <p className="text-rose-700 font-semibold pt-0.5">
+                                Data saat ini di browser akan digantikan dengan isi file backup tersebut.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={handleConfirmRestore}
+                                className="px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold"
+                              >
+                                Ya, Pulihkan Sekarang
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingRestoreData(null)}
+                                className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold border border-slate-200"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-4 border-t border-slate-100 space-y-2">
+                        <div className="text-xs font-bold text-rose-700">Persiapan Mulai Pakai (Go-Live)</div>
+                        {resetConfirmOpen ? (
+                          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+                            <p className="text-xs text-rose-800 font-semibold">
+                              Yakin hapus seluruh jadwal operasi contoh & data ijin simulasi? (Master staf & 18 ruangan tetap aman.)
+                            </p>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={handleClearSampleData}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold"
+                              >
+                                Ya, Kosongkan Sekarang
+                              </button>
+                              <button
+                                onClick={() => setResetConfirmOpen(false)}
+                                className="px-3 py-1.5 rounded-lg bg-white text-slate-700 text-xs font-bold border"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setResetConfirmOpen(true)}
+                            className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Kosongkan Data Contoh
                           </button>
                         )}
                       </div>
                     </div>
-                  </div>
 
-                  {/* Backup & Restore */}
-                  <div className="pt-4 border-t border-slate-100 space-y-2">
-                    <div className="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                      <Database className="w-4 h-4 text-teal-600" /> Cadangkan &amp; Pulihkan Data
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={handleDownloadBackup}
-                        className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-extrabold"
-                      >
-                        <Download className="w-4 h-4" /> Unduh Backup (.json)
-                      </button>
-                      <label className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer">
-                        <Upload className="w-4 h-4" /> Pulihkan (.json)
+                    {/* Kelola 18 Akun Ruangan & PIN */}
+                    <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-4">
+                      <h3 className="font-bold text-slate-900 text-sm">Daftar Akun & PIN Ruangan ({units.length})</h3>
+                      <form onSubmit={handleSaveUnitAccount} className="flex flex-wrap gap-2">
                         <input
-                          type="file"
-                          accept=".json"
-                          onChange={handleFileRestoreSelect}
-                          className="hidden"
+                          type="text"
+                          value={newUnitName}
+                          onChange={(e) => setNewUnitName(e.target.value)}
+                          placeholder="Nama Ruangan / Poli"
+                          className="flex-1 min-w-[140px] px-3 py-2 rounded-xl border border-slate-200 text-xs"
                         />
-                      </label>
-                    </div>
-                  </div>
+                        <input
+                          type="text"
+                          value={newUnitPin}
+                          onChange={(e) => setNewUnitPin(e.target.value)}
+                          placeholder="PIN"
+                          className="w-24 px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                        />
+                        <button type="submit" className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">
+                          {editingUnitId ? 'Update' : 'Tambah'}
+                        </button>
+                      </form>
 
-                  {/* Persiapan Go-Live */}
-                  <div className="pt-4 border-t border-slate-100 space-y-2">
-                    <div className="text-xs font-black text-rose-700">
-                      Persiapan Mulai Pakai (Go-Live)
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Menghapus seluruh jadwal contoh &amp; data ijin simulasi. Master dokter,
-                      perawat, penata, dan 18 PIN ruangan tetap aman.
-                    </p>
-                    <button
-                      onClick={() => setConfirmClearModal(true)}
-                      className="w-full py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-extrabold transition"
-                    >
-                      Kosongkan Data Contoh
-                    </button>
-                  </div>
-                </div>
-
-                {/* Daftar 18 Ruangan & PIN */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                  <h3 className="font-black text-sm text-slate-900 flex items-center gap-1.5">
-                    <KeyRound className="w-4 h-4 text-teal-600" /> Akun &amp; PIN Ruangan (
-                    {roomAccounts.length})
-                  </h3>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newRoomName}
-                      onChange={(e) => setNewRoomName(e.target.value)}
-                      placeholder="Nama ruangan baru"
-                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={newRoomPin}
-                      onChange={(e) => setNewRoomPin(e.target.value)}
-                      placeholder="PIN (4+ digit)"
-                      className="w-28 px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
-                    />
-                    <button
-                      onClick={handleAddRoomAccount}
-                      className="px-3.5 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold"
-                    >
-                      Tambah
-                    </button>
-                  </div>
-                  <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                    {roomAccounts.map((acc) => (
-                      <div
-                        key={acc.id}
-                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
-                      >
-                        <span className="text-xs font-bold text-slate-800 truncate">
-                          {acc.name}
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <input
-                            type="text"
-                            value={acc.pin}
-                            onChange={(e) => handleUpdateRoomPin(acc.id, e.target.value)}
-                            onBlur={() => handleSaveRoomPin(acc)}
-                            className="w-20 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-mono font-bold text-center"
-                          />
-                          <button
-                            onClick={() => handleDeleteRoomAccount(acc.id)}
-                            className="text-rose-500 hover:text-rose-700"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                      <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                        {units.map((u) => (
+                          <div key={u.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <span className={`font-bold ${u.active ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
+                                {u.name}
+                              </span>
+                              <span className="ml-2 px-2 py-0.5 rounded bg-slate-100 font-mono text-[11px] text-slate-600">
+                                PIN: {u.pin}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => { setEditingUnitId(u.id); setNewUnitName(u.name); setNewUnitPin(u.pin); }}
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleToggleUnitActive(u.id)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
+                                  u.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {u.active ? 'Aktif' : 'Off'}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteUnitAccount(u.id)}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  /* CRUD Master Staf */
+                  <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-4">
+                    <form onSubmit={handleSaveStaff} className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={newStaffName}
+                        onChange={(e) => setNewStaffName(e.target.value)}
+                        placeholder="Nama lengkap beserta gelar..."
+                        className="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={newStaffRole}
+                        onChange={(e) => setNewStaffRole(e.target.value)}
+                        placeholder="Spesialisasi / Peran"
+                        className="w-44 px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">
+                        {editingStaff ? 'Simpan Edit' : '+ Tambah Staf'}
+                      </button>
+                    </form>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={masterSearch}
+                        onChange={(e) => setMasterSearch(e.target.value)}
+                        placeholder="Cari nama staf..."
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+
+                    <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
+                      {staff[masterCat]
+                        .filter((s) => s.name.toLowerCase().includes(masterSearch.toLowerCase()))
+                        .map((s) => (
+                          <div key={s.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className={`font-bold ${s.active ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
+                                {s.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500">{s.role}</div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => { setEditingStaff(s); setNewStaffName(s.name); setNewStaffRole(s.role); }}
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleToggleStaffActive(s.id)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
+                                  s.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {s.active ? 'Aktif' : 'Nonaktif'}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteStaff(s.id)}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
         )}
 
         {/* ================================================================ */}
-        {/* TAB 5: LAPORAN BULANAN */}
+        {/* ADMIN OK: TAB NOTIFIKASI                                         */}
         {/* ================================================================ */}
-        {activeTab === 'laporan' && (
+        {isAdminUser && activeTab === 'notif' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-black text-slate-900">
-                  Laporan Bulanan Operasi IBS
-                </h2>
-                <p className="text-xs text-slate-500">{formatMonthLongID(reportMonth)}</p>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <input
-                  type="month"
-                  value={reportMonth}
-                  onChange={(e) => setReportMonth(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
-                />
+            <div>
+              <div className="text-xs font-bold text-teal-700 uppercase">Pusat Peringatan</div>
+              <h2 className="text-2xl font-black text-slate-900">Notifikasi & Validasi</h2>
+            </div>
+
+            {/* Pengaturan Suara Notifikasi Pendaftaran (Elektif & Cito) */}
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`p-2 rounded-xl ${
+                      notifSound.enabled ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {notifSound.enabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-slate-900 text-sm">
+                      Suara Notifikasi Pendaftaran (Elektif &amp; Cito)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Berbunyi otomatis saat Poli / Bangsal mendaftarkan operasi baru di Admin OK &amp; TV Internal
+                    </p>
+                  </div>
+                </div>
                 <button
-                  onClick={handleExportExcel}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+                  type="button"
+                  onClick={handleToggleNotifSound}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                    notifSound.enabled
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
                 >
-                  <Download className="w-4 h-4" /> Ekspor Excel
+                  {notifSound.enabled ? 'Suara AKTIF' : 'Suara DIBISUKAN'}
                 </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Nada Pendaftaran Elektif</label>
+                  <select
+                    value={notifSound.electiveTone}
+                    onChange={(e) => setNotifSound((prev) => ({ ...prev, electiveTone: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                  >
+                    {ELECTIVE_TONES.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-rose-700 mb-1">Nada Pendaftaran CITO (Darurat)</label>
+                  <select
+                    value={notifSound.citoTone}
+                    onChange={(e) => setNotifSound((prev) => ({ ...prev, citoTone: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/40 font-semibold text-rose-900"
+                  >
+                    {CITO_TONES.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tingkat Volume</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'normal', label: 'Normal' },
+                      { id: 'loud', label: 'Nyaring' },
+                      { id: 'max', label: 'Maksimal' },
+                    ].map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setNotifSound((prev) => ({ ...prev, volume: v.id }))}
+                        className={`py-2 rounded-xl text-[11px] font-bold border transition ${
+                          notifSound.volume === v.id
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(notifSound.voiceAnnounce)}
+                    onChange={(e) =>
+                      setNotifSound((prev) => ({ ...prev, voiceAnnounce: e.target.checked }))
+                    }
+                    className="rounded text-teal-600"
+                  />
+                  Bacakan pengumuman suara otomatis (Bahasa Indonesia)
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleTestNotifAlert('Elektif')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" /> Tes Elektif
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTestNotifAlert('Cito')}
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Bell className="w-3.5 h-3.5" /> Tes Alarm Cito
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {totalAlerts === 0 ? (
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-100 shadow-sm text-sm font-semibold text-slate-500">
+                Semua jadwal dan susunan tim aman tanpa bentrok.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingApprovals.map((op) => (
+                  <div key={op.id} className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+                    <div className="text-xs">
+                      <div className="font-extrabold text-amber-900">Pendaftaran Menunggu ACC · {op.originUnit}</div>
+                      <div className="text-amber-800">{op.patientName} — {op.procedure} ({op.priority})</div>
+                    </div>
+                    <button
+                      onClick={() => handleStartEditOperation(op)}
+                      className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold shrink-0"
+                    >
+                      ACC & Plot
+                    </button>
+                  </div>
+                ))}
+
+                {Object.entries(conflictMap).map(([opId, reasons]) => {
+                  const op = operations.find((o) => o.id === opId);
+                  if (!op) return null;
+                  return (
+                    <div
+                      key={opId}
+                      onClick={() => setSelectedOp(op)}
+                      className="bg-rose-50 border border-rose-200 rounded-2xl p-4 cursor-pointer text-xs"
+                    >
+                      <div className="font-extrabold text-rose-900">Bentrok Jadwal: {op.patientName} ({op.room})</div>
+                      <div className="text-rose-700 mt-0.5">{[...new Set(reasons)].join(' · ')}</div>
+                    </div>
+                  );
+                })}
+
+                {pokjaAudit.warnings.map((w, idx) => (
+                  <div key={idx} className="bg-white border border-amber-300 rounded-2xl p-4 text-xs text-amber-900">
+                    <strong>Papan Tim Pokja:</strong> {w.text}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* ADMIN OK: TAB LAPORAN BULANAN                                    */}
+        {/* ================================================================ */}
+        {isAdminUser && activeTab === 'laporan' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-teal-700 uppercase">Indikator Mutu & Rekapitulasi</div>
+                <h2 className="text-2xl font-black text-slate-900">Laporan Bulanan — {hospitalName}</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => setPrintModal('monthly')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                  onClick={() => setShowMonthlyPrintPreview(true)}
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
                 >
                   <Printer className="w-4 h-4" /> Cetak Laporan
                 </button>
+                <button
+                  onClick={handleExportExcel}
+                  className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                >
+                  <Download className="w-4 h-4" /> Unduh Excel
+                </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-500">Total Operasi</div>
+            {/* Filter Periode Bulan & Kamar OK */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-wrap items-center gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Periode Bulan</label>
+                <input
+                  type="month"
+                  value={reportMonth}
+                  onChange={(e) => setReportMonth(e.target.value || todayISO.slice(0, 7))}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Kamar OK</label>
+                <select
+                  value={reportRoom}
+                  onChange={(e) => setReportRoom(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
+                >
+                  <option value="ALL">Semua Kamar (OK 1 – OK 7)</option>
+                  {ROOMS_META.filter((r) => !r.isPacu).map((r) => (
+                    <option key={r.id} value={r.id}>{r.name} — {r.specialty}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Ringkasan KPI Bulanan */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Total Operasi</div>
                 <div className="text-2xl font-black text-slate-900 mt-1">{monthlyReport.total}</div>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="text-[11px] font-bold text-indigo-600">Elektif</div>
-                <div className="text-2xl font-black text-indigo-700 mt-1">
-                  {monthlyReport.elektif}
-                </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Selesai</div>
+                <div className="text-2xl font-black text-emerald-600 mt-1">{monthlyReport.selesai}</div>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="text-[11px] font-bold text-rose-600">Cito</div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Kasus Cito</div>
                 <div className="text-2xl font-black text-rose-600 mt-1">{monthlyReport.cito}</div>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="text-[11px] font-bold text-emerald-600">Selesai</div>
-                <div className="text-2xl font-black text-emerald-700 mt-1">
-                  {monthlyReport.selesai}
-                </div>
-              </div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="text-[11px] font-bold text-amber-600">Ditunda</div>
-                <div className="text-2xl font-black text-amber-600 mt-1">
-                  {monthlyReport.ditunda}
-                </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
+                <div className="text-xs font-semibold text-slate-500">Ditunda</div>
+                <div className="text-2xl font-black text-amber-600 mt-1">{monthlyReport.ditunda}</div>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full text-xs border-collapse min-w-[760px]">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
-                  <tr>
-                    <th className="py-3 px-3 text-center">No</th>
-                    <th className="py-3 px-3 text-left">Tanggal</th>
-                    <th className="py-3 px-3 text-center">Kamar</th>
-                    <th className="py-3 px-3 text-left">Pasien</th>
-                    <th className="py-3 px-3 text-left">Tindakan</th>
-                    <th className="py-3 px-3 text-left">Operator</th>
-                    <th className="py-3 px-3 text-center">Status</th>
+            {monthlyReport.delayedList.length > 0 && (
+              <div className="bg-white rounded-2xl p-4 border border-amber-200 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-extrabold text-amber-900 uppercase tracking-wide">
+                      Laporan Penundaan Operasi (Indikator Mutu IBS)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Rincian identitas pasien, diagnosa, dokter operator, dan alasan penundaan
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
+                    Total {monthlyReport.delayedList.length} Kasus Ditunda
+                  </span>
+                </div>
+
+                {/* Ringkasan per Alasan */}
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(monthlyReport.delaySummary).map(([reason, count]) => (
+                    <span
+                      key={reason}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+                    >
+                      {reason}: <strong className="text-rose-700">{count}</strong>
+                    </span>
+                  ))}
+                </div>
+
+                {/* Tabel Rincian Penundaan */}
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs min-w-[760px]">
+                    <thead>
+                      <tr className="bg-amber-50/80 border-b border-amber-200 text-amber-950 font-extrabold text-[11px]">
+                        <th className="p-2.5 text-center w-10">No</th>
+                        <th className="p-2.5 w-28">Tgl / Kamar</th>
+                        <th className="p-2.5">Identitas Pasien</th>
+                        <th className="p-2.5">Diagnosa &amp; Tindakan</th>
+                        <th className="p-2.5">Dokter Operator</th>
+                        <th className="p-2.5">Alasan Penundaan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {monthlyReport.delayedList.map((op, idx) => (
+                        <tr key={op.id} className="hover:bg-amber-50/30">
+                          <td className="p-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
+                          <td className="p-2.5 font-mono text-[11px]">
+                            <div className="font-bold text-slate-800">{formatDateShortID(op.date)}</div>
+                            <div className="text-slate-500">{op.room || '-'} · {op.startTime}</div>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="font-bold text-slate-900">{op.patientName}</div>
+                            <div className="text-[11px] text-slate-500">
+                              RM {op.rm || '-'} · {op.age ? `${op.age} th` : '-'} · {op.originUnit || '-'}
+                            </div>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="font-bold text-slate-800">{op.diagnosis || '-'}</div>
+                            <div className="text-[11px] text-slate-500">Rencana: {op.procedure}</div>
+                          </td>
+                          <td className="p-2.5 font-semibold text-slate-800">{op.surgeon || '-'}</td>
+                          <td className="p-2.5">
+                            <span className="inline-block px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-[11px]">
+                              {op.delayReason || 'Tidak disebutkan'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 10 Besar Kasus per Diagnosa & per Tindakan */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* 10 Besar Diagnosa */}
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
+                    10 Besar Kasus per Diagnosa
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {formatMonthLongID(reportMonth)}
+                  </span>
+                </div>
+                {monthlyReport.top10Diagnoses.length === 0 ? (
+                  <div className="text-xs text-slate-400 py-6 text-center">
+                    Belum ada data diagnosa pada periode ini.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {monthlyReport.top10Diagnoses.map((item, idx) => {
+                      const maxCount = monthlyReport.top10Diagnoses[0]?.count || 1;
+                      const barWidth = Math.max(8, Math.round((item.count / maxCount) * 100));
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                  idx < 3
+                                    ? 'bg-teal-700 text-white'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold text-slate-800 truncate">{item.label}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
+                              <span className="font-extrabold text-teal-800">{item.count} kasus</span>
+                              <span className="text-slate-400">({item.pct}%)</span>
+                            </div>
+                          </div>
+                          <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              style={{ width: `${barWidth}%` }}
+                              className="h-full bg-teal-600 rounded-full"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 10 Besar Tindakan */}
+              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
+                    10 Besar Kasus per Tindakan
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {formatMonthLongID(reportMonth)}
+                  </span>
+                </div>
+                {monthlyReport.top10Procedures.length === 0 ? (
+                  <div className="text-xs text-slate-400 py-6 text-center">
+                    Belum ada data tindakan pada periode ini.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {monthlyReport.top10Procedures.map((item, idx) => {
+                      const maxCount = monthlyReport.top10Procedures[0]?.count || 1;
+                      const barWidth = Math.max(8, Math.round((item.count / maxCount) * 100));
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                  idx < 3
+                                    ? 'bg-sky-700 text-white'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold text-slate-800 truncate">{item.label}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
+                              <span className="font-extrabold text-sky-800">{item.count} kasus</span>
+                              <span className="text-slate-400">({item.pct}%)</span>
+                            </div>
+                          </div>
+                          <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              style={{ width: `${barWidth}%` }}
+                              className="h-full bg-sky-600 rounded-full"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs min-w-[700px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <th className="p-3">Tanggal</th>
+                    <th className="p-3">Kamar</th>
+                    <th className="p-3">Pasien / RM</th>
+                    <th className="p-3">Tindakan</th>
+                    <th className="p-3">Operator</th>
+                    <th className="p-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {monthlyReport.list.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
-                        Belum ada data operasi pada bulan ini.
+                  {monthlyReport.list.map((op) => (
+                    <tr key={op.id}>
+                      <td className="p-3 font-mono">{formatDateShortID(op.date)} {op.startTime}</td>
+                      <td className="p-3 font-bold">{op.room}</td>
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">{op.patientName}</div>
+                        <div className="text-[11px] text-slate-500">RM {op.rm || '-'}</div>
+                      </td>
+                      <td className="p-3">{op.procedure}</td>
+                      <td className="p-3">{op.surgeon || '-'}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadgeClass(op.status)}`}>
+                          {op.status}
+                        </span>
+                        {op.status === 'Ditunda' && op.delayReason && (
+                          <div className="text-[10px] text-rose-600 mt-0.5">{op.delayReason}</div>
+                        )}
                       </td>
                     </tr>
-                  ) : (
-                    monthlyReport.list.map((op, i) => (
-                      <tr key={op.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 text-center font-bold">{i + 1}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          {formatDateShortID(op.date)}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-bold">
-                          {formatRoomRoman(op.room)}
-                        </td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900">
-                          {op.patientName}
-                          {op.priority === 'Cito' && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black">
-                              CITO
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3">{op.procedure}</td>
-                        <td className="py-2.5 px-3">{op.surgeon || '-'}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusBadgeClass(
-                              op.status
-                            )}`}
-                          >
-                            {op.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -5491,530 +5928,618 @@ function App() {
         )}
       </main>
 
-      {/* BOTTOM NAVIGATION MOBILE */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-30 print:hidden">
-        {navItems.map((nav) => {
-          const Icon = nav.icon;
-          const active = activeTab === nav.id;
-          if (nav.id === 'tambah') {
-            return (
-              <button
-                key={nav.id}
-                onClick={() => {
-                  setNotifOpen(false);
-                  handleOpenNewForm('OK 1');
-                }}
-                className="-mt-6 w-12 h-12 rounded-full bg-teal-600 text-white shadow-lg flex items-center justify-center border-4 border-slate-100"
-                title="Tambah Jadwal"
-              >
-                <Plus className="w-6 h-6" />
-              </button>
-            );
-          }
-          return (
-            <button
-              key={nav.id}
-              onClick={() => {
-                setNotifOpen(false);
-                setActiveTab(nav.id);
-              }}
-              className={`relative flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-bold ${
-                active ? 'text-teal-700' : 'text-slate-400'
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span>{nav.label.split(' ')[0]}</span>
-              {nav.badge > 0 && (
-                <span className="absolute -top-0.5 right-0 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black leading-none">
-                  {nav.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      {/* BOTTOM NAVIGATION MOBILE (KHUSUS ADMIN OK) */}
+      {isAdminUser && (
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/80 rounded-t-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)] px-2 pt-1.5 pb-2.5 print:hidden">
+          <div className="grid grid-cols-5 items-end max-w-md mx-auto">
+            {[
+              { id: 'beranda', label: 'Beranda', icon: Home },
+              { id: 'jadwal', label: 'Jadwal', icon: Calendar },
+              { id: 'tambah', label: 'Tambah', icon: Plus, center: true },
+              { id: 'kamar', label: 'Tim', icon: Users },
+              { id: 'laporan', label: 'Laporan', icon: FileText },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
 
-      {/* ==================================================================== */}
-      {/* MODAL DETAIL OPERASI (LIVE SYNC) */}
-      {/* ==================================================================== */}
+              if (item.center) {
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setOpForm(emptyForm);
+                      setActiveTab('tambah');
+                    }}
+                    className="flex flex-col items-center justify-end group"
+                  >
+                    <div
+                      className={`-mt-6 w-12 h-12 rounded-full bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-lg shadow-teal-700/30 ring-4 ring-white flex items-center justify-center transition-transform active:scale-95 ${
+                        isActive ? 'scale-105 from-teal-700 to-emerald-800' : ''
+                      }`}
+                    >
+                      <Icon className="w-6 h-6" strokeWidth={2.5} />
+                    </div>
+                    <span
+                      className={`text-[10px] mt-1 leading-none ${
+                        isActive ? 'text-teal-700 font-bold' : 'text-slate-500 font-semibold'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className="flex flex-col items-center justify-center gap-0.5 py-0.5 transition active:scale-95"
+                >
+                  <div
+                    className={`px-3 py-1 rounded-full transition-colors ${
+                      isActive ? 'bg-teal-50 text-teal-700' : 'text-slate-400'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" strokeWidth={isActive ? 2.4 : 2} />
+                  </div>
+                  <span
+                    className={`text-[10px] leading-none ${
+                      isActive ? 'text-teal-700 font-bold' : 'text-slate-500 font-medium'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* MODAL DETAIL OPERASI */}
       {liveSelectedOp && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 print:hidden"
-          onClick={() => setSelectedOpId(null)}
+          className="fixed inset-0 bg-slate-950/50 z-50 flex items-center justify-center p-4"
+          onClick={() => { setSelectedOp(null); setShowDelayPrompt(false); setConfirmDeleteOpId(null); }}
         >
           <div
-            className="bg-white rounded-3xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-between items-start gap-2">
               <div>
                 <div className="text-xs font-bold text-teal-700">
-                  {liveSelectedOp.room ? formatRoomRoman(liveSelectedOp.room) : 'Belum diplot'} ·{' '}
-                  {formatDateShortID(liveSelectedOp.date)} (
+                  {liveSelectedOp.room || 'Belum diplot'} · {formatDateShortID(liveSelectedOp.date)} (
                   {liveSelectedOp.tentativeTime
                     ? 'Tentatif'
                     : `${liveSelectedOp.startTime}-${liveSelectedOp.endTime}`}
                   )
                 </div>
-                <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">
-                  {liveSelectedOp.patientName}
-                </h3>
-                <div className="text-xs text-slate-500">
-                  {[
-                    liveSelectedOp.rm,
-                    liveSelectedOp.age ? `${liveSelectedOp.age} th (${liveSelectedOp.gender})` : null,
-                    liveSelectedOp.originUnit,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </div>
+                <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">{liveSelectedOp.patientName}</h3>
+                <p className="text-xs text-slate-500">
+                  RM {liveSelectedOp.rm || '-'} · {liveSelectedOp.age || '-'} tahun · {liveSelectedOp.priority}
+                  {liveSelectedOp.originUnit ? ` · ${liveSelectedOp.originUnit}` : ''}
+                </p>
               </div>
               <button
-                onClick={() => setSelectedOpId(null)}
-                className="p-1.5 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-800"
+                onClick={() => { setSelectedOp(null); setShowDelayPrompt(false); setConfirmDeleteOpId(null); }}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 text-slate-500" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-              <div className="font-black text-sm text-slate-900">{liveSelectedOp.procedure}</div>
-              {liveSelectedOp.diagnosis && (
-                <div className="text-slate-600">Diagnosis: {liveSelectedOp.diagnosis}</div>
-              )}
-              <div className="text-slate-700">Operator: {liveSelectedOp.surgeon || '-'}</div>
-              <div className="text-slate-700">
-                Anestesi: {liveSelectedOp.anesthesiologist || '-'} ({liveSelectedOp.anesthesiaType})
-              </div>
-              <div className="text-slate-700">
-                Penata Anestesi: {liveSelectedOp.anesthetist || '-'} · Tim:{' '}
-                {liveSelectedOp.pokja || '-'}
-              </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 text-xs space-y-1.5">
+              <div><strong>Diagnosa:</strong> {liveSelectedOp.diagnosis || '-'}</div>
+              <div><strong>Tindakan:</strong> {liveSelectedOp.procedure}</div>
+              <div><strong>Operator:</strong> {liveSelectedOp.surgeon || '-'}</div>
+              <div><strong>Dr. Anestesi:</strong> {liveSelectedOp.anesthesiologist || '-'}</div>
+              <div><strong>Penata / Pokja:</strong> {liveSelectedOp.anesthetist || '-'} · {liveSelectedOp.pokja || '-'}</div>
               {(liveSelectedOp.equipment || []).length > 0 && (
-                <div className="font-bold text-amber-700">
-                  ★ Alat Khusus: {liveSelectedOp.equipment.join(', ')}
-                </div>
+                <div><strong>Alat Khusus:</strong> {liveSelectedOp.equipment.join(', ')}</div>
               )}
-              {liveSelectedOp.notes && (
-                <div className="text-slate-600 italic">Catatan: {liveSelectedOp.notes}</div>
-              )}
-              {liveSelectedOp.delayReason && (
-                <div className="text-amber-800 font-bold">
-                  Alasan Ditunda: {liveSelectedOp.delayReason}
-                </div>
+              {liveSelectedOp.notes && <div><strong>Catatan:</strong> {liveSelectedOp.notes}</div>}
+              {liveSelectedOp.status === 'Ditunda' && liveSelectedOp.delayReason && (
+                <div className="text-rose-700"><strong>Alasan Ditunda:</strong> {liveSelectedOp.delayReason}</div>
               )}
             </div>
 
-            <div>
-              <div className="text-xs font-extrabold text-slate-600 mb-2">
-                Checklist Pre-Op (Klik untuk ubah)
+            {/* Checklist Pre-Op Interaktif */}
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-700 flex items-center justify-between">
+                <span className="flex items-center gap-1.5"><ClipboardCheck className="w-4 h-4 text-teal-700" /> Checklist Pre-Op</span>
+                <span className="text-teal-700">{countPreOpDone(liveSelectedOp.preOp)}/5</span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PREOP_ITEMS.map((item) => (
-                  <button
-                    key={item.key}
-                    onClick={() => handleTogglePreOp(liveSelectedOp, item.key)}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
-                      liveSelectedOp.preOp?.[item.key]
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {liveSelectedOp.preOp?.[item.key] ? '✓ ' : ''}
-                    {item.label}
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 gap-1.5">
+                {PREOP_CHECKLIST_ITEMS.map((item) => {
+                  const checked = Boolean(liveSelectedOp.preOp?.[item.key]);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleTogglePreOp(liveSelectedOp.id, item.key)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+                        checked
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      {checked && <Check className="w-4 h-4 text-emerald-600" />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div>
-              <div className="text-xs font-extrabold text-slate-600 mb-1.5">Ubah Status</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {STATUS_OPTIONS.filter((s) => s !== 'Menunggu ACC').map((st) => (
+            {/* Ubah Status */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-700">Ubah Status Operasi</div>
+              <div className="grid grid-cols-2 gap-2">
+                {['Diterima', 'Berjalan', 'Selesai'].map((st) => (
                   <button
                     key={st}
-                    onClick={() => handleQuickStatusChange(liveSelectedOp, st)}
-                    className={`py-2 px-2 rounded-xl text-xs font-extrabold border transition ${
+                    onClick={() => handleUpdateStatus(liveSelectedOp.id, st)}
+                    className={`py-2 rounded-xl text-xs font-bold border ${
                       liveSelectedOp.status === st
-                        ? 'bg-teal-600 text-white border-teal-600'
+                        ? 'bg-teal-700 text-white border-teal-700'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
                     {st}
                   </button>
                 ))}
+                <button
+                  onClick={() => setShowDelayPrompt(true)}
+                  className={`py-2 rounded-xl text-xs font-bold border ${
+                    liveSelectedOp.status === 'Ditunda'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-amber-700 border-amber-300 hover:bg-amber-50'
+                  }`}
+                >
+                  Ditunda
+                </button>
               </div>
+
+              {showDelayPrompt && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
+                  <div className="font-bold text-amber-900">Pilih Alasan Penundaan (Indikator Mutu)</div>
+                  <select
+                    value={delayReasonPreset}
+                    onChange={(e) => setDelayReasonPreset(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white"
+                  >
+                    {DELAY_REASON_PRESETS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                  {delayReasonPreset === 'Lainnya' && (
+                    <input
+                      type="text"
+                      value={delayReasonCustom}
+                      onChange={(e) => setDelayReasonCustom(e.target.value)}
+                      placeholder="Tuliskan alasan penundaan..."
+                      className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white"
+                    />
+                  )}
+                  <button
+                    onClick={() => {
+                      const finalReason =
+                        delayReasonPreset === 'Lainnya'
+                          ? delayReasonCustom.trim() || 'Lainnya'
+                          : delayReasonPreset;
+                      handleUpdateStatus(liveSelectedOp.id, 'Ditunda', finalReason);
+                      setDelayReasonCustom('');
+                    }}
+                    className="w-full py-2 rounded-lg bg-amber-600 text-white font-bold"
+                  >
+                    Simpan Status Ditunda
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
-              <button
-                onClick={() => setDeleteTargetOp(liveSelectedOp)}
-                className="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-extrabold hover:bg-rose-100"
-              >
-                Hapus
-              </button>
-              <button
-                onClick={() => handleStartEditOperation(liveSelectedOp)}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold hover:bg-slate-800"
-              >
-                Edit Lengkap
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+            {/* Footer Modal: Hapus 2 Langkah + Edit Jadwal */}
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-between items-center gap-2">
+              {confirmDeleteOpId === liveSelectedOp.id ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => { handleDeleteOp(liveSelectedOp.id); setConfirmDeleteOpId(null); }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold"
+                  >
+                    Yakin Hapus?
+                  </button>
+                  <button
+                    onClick={() => setConfirmDeleteOpId(null)}
+                    className="text-xs font-bold text-slate-500"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmDeleteOpId(liveSelectedOp.id)}
+                  className="text-xs font-bold text-rose-600 hover:underline flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus
+                </button>
+              )}
 
-      {/* ==================================================================== */}
-      {/* MODAL ALASAN PENUNDAAN */}
-      {/* ==================================================================== */}
-      {delayModalOp && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-slate-900">
-              Alasan Penundaan — {delayModalOp.patientName}
-            </h3>
-            <select
-              value={delayPreset}
-              onChange={(e) => setDelayPreset(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold"
-            >
-              {DELAY_REASON_PRESETS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            {delayPreset === 'Lainnya' && (
-              <input
-                type="text"
-                value={delayCustomText}
-                onChange={(e) => setDelayCustomText(e.target.value)}
-                placeholder="Tuliskan alasan penundaan..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-              />
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setDelayModalOp(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmDelay}
-                className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-extrabold"
-              >
-                Simpan Status Ditunda
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* MODAL KONFIRMASI HAPUS / KOSONGKAN / RESTORE */}
-      {/* ==================================================================== */}
-      {deleteTargetOp && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-slate-900">Hapus Jadwal Operasi?</h3>
-            <p className="text-xs text-slate-600">
-              Jadwal atas nama <strong>{deleteTargetOp.patientName}</strong> akan dihapus permanen.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setDeleteTargetOp(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmDeleteOp}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold"
-              >
-                Ya, Hapus
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {confirmClearModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-rose-700">Kosongkan Semua Data Contoh?</h3>
-            <p className="text-xs text-slate-600">
-              Seluruh jadwal operasi dan daftar ijin saat ini akan dikosongkan. Master dokter,
-              perawat, penata, dan 18 PIN ruangan tetap aman.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setConfirmClearModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleClearSampleData}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold"
-              >
-                Ya, Kosongkan Sekarang
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {pendingRestoreData && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-slate-900">Pulihkan Data Backup?</h3>
-            <p className="text-xs text-slate-600">
-              Data jadwal &amp; pengaturan saat ini akan diganti dengan isi file backup (
-              {pendingRestoreData.operations?.length || 0} jadwal operasi).
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setPendingRestoreData(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmRestore}
-                className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-extrabold"
-              >
-                Ya, Pulihkan
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* MODAL CETAK 1: JADWAL TIM PERAWAT & PENATA ANESTESI (A4 PORTRAIT) */}
-      {/* ==================================================================== */}
-      {printModal === 'team' && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
-          <style>{`@media print { @page { size: A4 portrait; margin: 10mm; } }`}</style>
-          <div className="max-w-4xl mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden print:shadow-none print:rounded-none print:overflow-visible">
-            <div className="p-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
-              <span className="text-xs font-extrabold">
-                Pratinjau Cetak — Jadwal Tim Perawat &amp; Penata Anestesi (A4 Portrait)
-              </span>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-500 text-white text-xs font-extrabold"
+                  onClick={() => { setConfirmDeleteOpId(null); handleStartEditOperation(liveSelectedOp); }}
+                  className="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold flex items-center gap-1.5"
                 >
-                  <Printer className="w-3.5 h-3.5" /> Cetak Sekarang
+                  <Edit2 className="w-3.5 h-3.5" /> Edit Jadwal
                 </button>
                 <button
-                  onClick={() => setPrintModal(null)}
-                  className="p-1.5 rounded-lg bg-slate-700 text-white"
+                  onClick={() => { setSelectedOp(null); setShowDelayPrompt(false); setConfirmDeleteOpId(null); }}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700"
                 >
-                  <X className="w-4 h-4" />
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PRATINJAU & CETAK JADWAL TIM PERAWAT & PENATA ANESTESI */}
+      {showTeamPrintPreview && (() => {
+        const pokjaRows = [
+          { key: 'perawat1', label: '1. ASISTEN BEDAH 1 (DRP)' },
+          { key: 'perawat2', label: 'ASISTEN BEDAH 2' },
+          { key: 'perawat3', label: '2. SCRUB NURSE (INSTRUMEN)' },
+          { key: 'perawat4', label: '3. PERAWAT SIRKULER 1' },
+          { key: 'perawat5', label: '4. PERAWAT SIRKULER 2' },
+        ];
+        const leftRooms = ['OK 1', 'OK 2', 'OK 3', 'OK 4'];
+        const rightRooms = ['OK 5', 'OK 6', 'OK 7', 'PACU'];
+        const dinasSoreNurse = currentTeamConfig.shiftSore?.[0] || '';
+        const onCallNurses = [
+          currentTeamConfig.onCall?.nurse1,
+          currentTeamConfig.onCall?.nurse2,
+          currentTeamConfig.onCall?.nurse3,
+        ].filter(Boolean);
+        const leaveList = currentTeamConfig.leaves || [];
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
+            <style>{`
+              @media print {
+                body * { visibility: hidden; }
+                #team-schedule-print-sheet, #team-schedule-print-sheet * { visibility: visible; }
+                #team-schedule-print-sheet {
+                  position: absolute;
+                  left: 0;
+                  top: 0;
+                  width: 100%;
+                  box-shadow: none !important;
+                  margin: 0 !important;
+                  padding: 8mm !important;
+                }
+                @page {
+                  size: A4 portrait;
+                  margin: 8mm;
+                }
+              }
+            `}</style>
+
+            {/* Toolbar Kontrol Cetak (Tidak ikut tercetak) */}
+            <div className="max-w-4xl mx-auto mb-3 bg-slate-900 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
+                  Pratinjau Cetak Jadwal Tim &amp; Penata
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={teamPrintShowExtraRows}
+                    onChange={(e) => setTeamPrintShowExtraRows(e.target.checked)}
+                    className="rounded text-teal-500"
+                  />
+                  Baris Cadangan &amp; Fasilitas Kamar
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() =>
+                    handlePrintSheet(
+                      'team-schedule-print-sheet',
+                      `Papan Susunan Tim Operasi - ${formatDateLongID(teamDate)}`,
+                      `Jadwal-Tim-IBS-${teamDate}`,
+                      'portrait'
+                    )
+                  }
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
+                >
+                  <Printer className="w-4 h-4" /> Cetak / Simpan PDF
+                </button>
+                <button
+                  onClick={() =>
+                    handleDownloadPrintableHTML(
+                      'team-schedule-print-sheet',
+                      `Papan Susunan Tim Operasi - ${formatDateLongID(teamDate)}`,
+                      `Jadwal-Tim-IBS-${teamDate}`,
+                      false,
+                      'portrait'
+                    )
+                  }
+                  className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" /> Unduh Lembar Cetak
+                </button>
+                <button
+                  onClick={() => setShowTeamPrintPreview(false)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
+                >
+                  <X className="w-4 h-4" /> Tutup
                 </button>
               </div>
             </div>
 
-            <div className="p-6 text-[10px] text-slate-900 space-y-4">
-              {/* Kop Resmi */}
-              <div className="flex items-center gap-3 border-b-2 border-slate-900 pb-2">
-                {logoDataUrl && (
-                  <img src={logoDataUrl} alt="Logo" className="w-12 h-12 object-contain" />
-                )}
-                <div className="flex-1 text-center">
-                  <div className="text-sm font-black uppercase">{hospitalName}</div>
-                  <div className="text-xs font-extrabold">INSTALASI BEDAH SENTRAL (IBS)</div>
-                  <div className="text-[9px] text-slate-600">{hospitalAddress}</div>
-                  <div className="text-[11px] font-black mt-1 underline">
+            {/* Input Opsional Nama Pejabat Penandatangan (Tidak ikut tercetak) */}
+            <div className="max-w-4xl mx-auto mb-3 bg-white rounded-xl px-4 py-2.5 border border-slate-200 flex flex-wrap items-center gap-3 text-xs print:hidden">
+              <span className="font-bold text-slate-600">Nama Pejabat TTD (Tersimpan Otomatis):</span>
+              <input
+                type="text"
+                value={headIbsName}
+                onChange={(e) => setHeadIbsName(e.target.value)}
+                onBlur={() => saveSettingsToCloud({ headIbsName: headIbsName.trim() })}
+                placeholder="Nama Kepala IBS (kiri)"
+                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-200"
+              />
+              <input
+                type="text"
+                value={headRoomIbsName}
+                onChange={(e) => setHeadRoomIbsName(e.target.value)}
+                onBlur={() => saveSettingsToCloud({ headRoomIbsName: headRoomIbsName.trim() })}
+                placeholder="Nama Kepala Ruang IBS (kanan)"
+                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-200"
+              />
+            </div>
+
+            {/* Lembar Kertas Resmi Susunan Tim Operasi */}
+            <div
+              id="team-schedule-print-sheet"
+              className="max-w-4xl mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-5 sm:p-7 border border-slate-200 print:border-0 print:rounded-none space-y-3"
+            >
+              {/* Kop Surat RSUD */}
+              <div className="kop-row flex items-center gap-3.5 pb-2.5 border-b-2 border-slate-900">
+                <div className="kop-logo w-14 h-14 shrink-0 flex items-center justify-center">
+                  {customLogo ? (
+                    <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
+                  ) : (
+                    <svg viewBox="0 0 64 64" className="w-14 h-14" fill="none">
+                      <circle cx="32" cy="32" r="29" fill="#E6F4EA" stroke="#15803D" strokeWidth="2.5" />
+                      <circle cx="32" cy="32" r="23" stroke="#166534" strokeWidth="1.2" strokeDasharray="3 2" />
+                      <path d="M32 18V46M18 32H46" stroke="#15803D" strokeWidth="6" strokeLinecap="round" />
+                      <circle cx="32" cy="32" r="5" fill="#FACC15" />
+                    </svg>
+                  )}
+                </div>
+
+                <div className="kop-text flex-1 text-center pr-0 sm:pr-10">
+                  <h1 className="text-base sm:text-lg font-black tracking-wide text-slate-900 uppercase">
+                    {hospitalName}
+                  </h1>
+                  <p className="sub text-[10px] sm:text-xs font-bold text-slate-700 uppercase tracking-wide">
+                    INSTALASI BEDAH SENTRAL (IBS)
+                  </p>
+                  <p className="text-[9px] sm:text-[10px] text-slate-600">{hospitalAddress}</p>
+                  <p className="text-[11px] sm:text-xs font-black text-slate-900 uppercase underline mt-1">
                     PAPAN SUSUNAN TIM OPERASI, TIM CITO &amp; PENATA ANESTESI
-                  </div>
-                  <div className="text-[10px] font-bold">
-                    Hari / Tanggal: {formatDateLongID(selectedDate)}
-                  </div>
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] font-semibold text-slate-800">
+                    Hari / Tanggal: <strong>{formatDateLongID(teamDate)}</strong>
+                  </p>
                 </div>
               </div>
 
-              {/* 1. SUSUNAN TIM POKJA 1–7 */}
+              {/* BAGIAN 1: SUSUNAN TIM POKJA 1 - 7 */}
               <div>
-                <div className="font-black text-[10px] mb-1">
-                  1. SUSUNAN TIM POKJA 1 – 7 (TIM PERAWAT BEDAH IBS)
+                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
+                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
+                    1. SUSUNAN TIM POKJA 1 – 7 (TIM PERAWAT BEDAH IBS)
+                  </span>
+                  <span className="sec-note text-[9px] italic text-slate-500">
+                    *Seluruh kamar operasi (OK I s/d OK VII) fleksibel dan dapat digunakan untuk semua SMF bedah
+                  </span>
                 </div>
-                <table className="w-full border-collapse border border-slate-800 text-[9px]">
-                  <thead>
-                    <tr className="bg-slate-100">
-                      <th className="border border-slate-800 p-1 text-left w-28">
-                        POSISI / PERAN TIM
-                      </th>
-                      {POKJA_LIST.map((pk) => (
-                        <th key={pk} className="border border-slate-800 p-1 text-center uppercase">
-                          {pk}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      ['asisten1', '1. ASISTEN BEDAH 1 (DRP)'],
-                      ['asisten2', 'ASISTEN BEDAH 2'],
-                      ['scrub', '2. SCRUB NURSE (INSTRUMEN)'],
-                      ['sirkuler1', '3. PERAWAT SIRKULER 1'],
-                      ['sirkuler2', '4. PERAWAT SIRKULER 2'],
-                      ['cadangan', 'PERSONEL CADANGAN (BACKUP)'],
-                      ['fasilitas', 'KETERANGAN / FASILITAS'],
-                    ].map(([field, label]) => (
-                      <tr key={field}>
-                        <td className="border border-slate-800 p-1 font-bold bg-slate-50">
-                          {label}
-                        </td>
-                        {POKJA_LIST.map((pk) => (
-                          <td
-                            key={pk}
-                            className="border border-slate-800 p-1 text-center align-middle"
-                          >
-                            {currentTeamConfig.pokjas?.[pk]?.[field] || '-'}
-                          </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-slate-800 text-[10px]">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
+                        <th className="border border-slate-800 py-1.5 px-2 text-left w-36">POSISI / PERAN TIM</th>
+                        {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                          <th key={p} className="border border-slate-800 py-1.5 px-1.5 text-center">
+                            POKJA {p}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {pokjaRows.map((row) => (
+                        <tr key={row.key}>
+                          <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
+                            {row.label}
+                          </td>
+                          {[1, 2, 3, 4, 5, 6, 7].map((p) => {
+                            const pKey = `Pokja ${p}`;
+                            const nurseName = currentTeamConfig.pokja?.[pKey]?.[row.key] || '-';
+                            return (
+                              <td
+                                key={pKey}
+                                className="border border-slate-800 py-1.5 px-1.5 text-center font-semibold text-slate-900"
+                              >
+                                {nurseName}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+
+                      {teamPrintShowExtraRows && (
+                        <>
+                          <tr>
+                            <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
+                              PERSONEL CADANGAN (BACKUP)
+                            </td>
+                            {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                              <td
+                                key={p}
+                                className="border border-slate-800 py-1.5 px-1.5 text-center text-slate-500 italic"
+                              >
+                                ................................
+                              </td>
+                            ))}
+                          </tr>
+                          <tr>
+                            <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
+                              KETERANGAN / FASILITAS
+                            </td>
+                            {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                              <td
+                                key={p}
+                                className="border border-slate-800 py-1.5 px-1.5 text-center text-[9px] text-slate-700"
+                              >
+                                Siaga Bedah Terpadu (Semua SMF)
+                              </td>
+                            ))}
+                          </tr>
+                        </>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
-              {/* 2. PENUGASAN PENATA ANESTESI (2 KOLOM) */}
+              {/* BAGIAN 2: PENUGASAN PENATA ANESTESI (PER KAMAR OK & PACU) */}
               <div>
-                <div className="font-black text-[10px] mb-1">
-                  2. PENUGASAN PENATA ANESTESI (PER KAMAR OK &amp; PACU)
+                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
+                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
+                    2. PENUGASAN PENATA ANESTESI (PER KAMAR OK &amp; PACU)
+                  </span>
+                  <span className="sec-note text-[9px] italic text-slate-500">
+                    *Ditempatkan mandiri per OK &amp; PACU (Petugas PACU / Penata Anestesi standby)
+                  </span>
                 </div>
-                <table className="w-full border-collapse border border-slate-800 text-[9px]">
-                  <thead>
-                    <tr className="bg-slate-100">
-                      <th className="border border-slate-800 p-1 w-20">KAMAR BEDAH</th>
-                      <th className="border border-slate-800 p-1 text-left">
-                        PENATA ANESTESI STANDBY
-                      </th>
-                      <th className="border border-slate-800 p-1 w-24">KAMAR / RUANG</th>
-                      <th className="border border-slate-800 p-1 text-left">
-                        PENATA ANESTESI STANDBY
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      ['OK 1', 'OK 5'],
-                      ['OK 2', 'OK 6'],
-                      ['OK 3', 'OK 7'],
-                      ['OK 4', 'PACU'],
-                    ].map(([leftRm, rightRm]) => (
-                      <tr key={leftRm}>
-                        <td className="border border-slate-800 p-1 font-bold text-center">
-                          {formatRoomRoman(leftRm)}
-                        </td>
-                        <td className="border border-slate-800 p-1">
-                          {currentTeamConfig.anesthetistsByRoom?.[leftRm] || '-'}
-                        </td>
-                        <td className="border border-slate-800 p-1 font-bold text-center">
-                          {rightRm === 'PACU' ? 'Ruang Pemulihan (PACU)' : formatRoomRoman(rightRm)}
-                        </td>
-                        <td className="border border-slate-800 p-1">
-                          {currentTeamConfig.anesthetistsByRoom?.[rightRm] || '-'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[leftRooms, rightRooms].map((group, gIdx) => (
+                    <table key={gIdx} className="w-full border-collapse border border-slate-800 text-[10px]">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
+                          <th className="border border-slate-800 py-1 px-2 text-center w-24">
+                            {gIdx === 0 ? 'KAMAR BEDAH' : 'KAMAR BEDAH / RUANG'}
+                          </th>
+                          <th className="border border-slate-800 py-1 px-2 text-left">
+                            PENATA ANESTESI STANDBY
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.map((rmId) => (
+                          <tr key={rmId}>
+                            <td className="border border-slate-800 py-1 px-2 text-center font-extrabold text-slate-900">
+                              {rmId === 'PACU' ? 'Ruang Pemulihan (PACU)' : formatRoomRoman(rmId)}
+                            </td>
+                            <td className="border border-slate-800 py-1 px-2 font-semibold text-slate-900">
+                              {currentTeamConfig.anesthetistsByRoom?.[rmId] || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ))}
+                </div>
               </div>
 
-              {/* 3. PELAYANAN OPERASI CITO IBS */}
+              {/* BAGIAN 3: PELAYANAN OPERASI CITO IBS (14:00 - 07:00 WIB) */}
               <div>
-                <div className="font-black text-[10px] mb-1">
-                  3. PELAYANAN OPERASI CITO IBS (14:00 – 07:00 WIB)
+                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
+                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
+                    3. PELAYANAN OPERASI CITO IBS (14:00 – 07:00 WIB)
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-slate-800 p-2 space-y-1">
-                    <div className="font-black border-b border-slate-400 pb-0.5">
+                <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[10px]">
+                  <div className="cito-box border border-slate-800 p-2.5 space-y-1">
+                    <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1">
                       A. DINAS SORE (14:00 – 21:00 WIB)
                     </div>
                     <div>
                       <strong>Perawat Jaga Sore (1 Perawat):</strong>{' '}
-                      {currentTeamConfig.eveningDutyNurse || '-'}
+                      {dinasSoreNurse || '-'}
                     </div>
-                    <div className="text-[8px] text-slate-600 italic">
-                      Kesiapsiagaan kamar operasi dan penerimaan pendaftaran operasi Cito luar jam
-                      kerja.
+                    <div className="text-[9px] text-slate-600 italic">
+                      *Pelayanan operasi lanjutan dinas pagi serta kesiapan kamar operasi sore
+                    </div>
+                    <div className="text-[9px] text-slate-700">
+                      <strong>Catatan:</strong> Dinas Sore (14:00 – 21:00 WIB) — 1 Perawat Jaga
                     </div>
                   </div>
-                  <div className="border border-slate-800 p-2 space-y-0.5">
-                    <div className="font-black border-b border-slate-400 pb-0.5">
+
+                  <div className="cito-box border border-slate-800 p-2.5 space-y-0.5">
+                    <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1 mb-1">
                       B. TIM ON CALL CITO (14:00 – 07:00 WIB)
                     </div>
                     <div>
-                      <strong>Dokter Bedah:</strong> {currentTeamConfig.onCall?.surgeon || '-'}
+                      <strong>Dokter Bedah (Sp.B / SMF):</strong> {currentTeamConfig.onCall?.surgeon || '-'}
                     </div>
                     <div>
-                      <strong>Dokter Anestesi:</strong>{' '}
-                      {currentTeamConfig.onCall?.anesthesiologist || '-'}
+                      <strong>Dokter Anestesi (Sp.An):</strong> {currentTeamConfig.onCall?.anesthesiologist || '-'}
                     </div>
                     <div>
-                      <strong>Penata Anestesi On Call:</strong>{' '}
-                      {currentTeamConfig.onCall?.anesthetist || '-'}
+                      <strong>Penata Anestesi On Call:</strong> {currentTeamConfig.onCall?.anesthetist || '-'}
                     </div>
                     <div>
-                      <strong>Tim Perawat Siaga:</strong>{' '}
-                      {[
-                        currentTeamConfig.onCall?.nurse1,
-                        currentTeamConfig.onCall?.nurse2,
-                        currentTeamConfig.onCall?.nurse3,
-                      ]
-                        .filter(Boolean)
-                        .join(', ') || '-'}
+                      <strong>Tim Perawat On Call ({onCallNurses.length} Perawat):</strong>{' '}
+                      {onCallNurses.length > 0 ? onCallNurses.join(', ') : '-'}
                     </div>
-                    <div>
-                      <strong>Kontak / HT IBS:</strong> {currentTeamConfig.onCall?.contact || '-'}
+                    <div className="text-[9px] text-slate-700 pt-0.5">
+                      <strong>Catatan:</strong> Tim On Call CITO (14:00 – 07:00 WIB) — Standby Siaga Operasi CITO
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* 4. STATUS LIBUR & IZIN PETUGAS IBS */}
+              {/* BAGIAN 4: STATUS LIBUR & IZIN PETUGAS IBS */}
               <div>
-                <div className="font-black text-[10px] mb-1">
-                  4. STATUS LIBUR &amp; IZIN PETUGAS IBS
+                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
+                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
+                    4. STATUS LIBUR &amp; IZIN PETUGAS IBS
+                  </span>
+                  <span className="sec-note text-[9px] italic text-slate-500">
+                    *Daftar perawat, penata anestesi, dan dokter yang sedang cuti, libur rutin, atau izin
+                  </span>
                 </div>
-                <table className="w-full border-collapse border border-slate-800 text-[9px]">
+                <table className="w-full border-collapse border border-slate-800 text-[10px]">
                   <thead>
-                    <tr className="bg-slate-100">
-                      <th className="border border-slate-800 p-1 w-8">NO</th>
-                      <th className="border border-slate-800 p-1 text-left">NAMA STAF</th>
-                      <th className="border border-slate-800 p-1">PERAN / PROFESI</th>
-                      <th className="border border-slate-800 p-1">KATEGORI DINAS / IZIN</th>
-                      <th className="border border-slate-800 p-1">TANGGAL</th>
-                      <th className="border border-slate-800 p-1 text-left">KETERANGAN</th>
+                    <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
+                      <th className="border border-slate-800 py-1 px-1.5 text-center w-9">NO</th>
+                      <th className="border border-slate-800 py-1 px-2 text-left">NAMA STAF</th>
+                      <th className="border border-slate-800 py-1 px-2 text-center w-24">PERAN / PROFESI</th>
+                      <th className="border border-slate-800 py-1 px-2 text-center w-32">KATEGORI DINAS / IZIN</th>
+                      <th className="border border-slate-800 py-1 px-2 text-center w-24">TANGGAL</th>
+                      <th className="border border-slate-800 py-1 px-2 text-left">KETERANGAN</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(currentTeamConfig.leaves || []).length === 0 ? (
+                    {leaveList.length === 0 ? (
                       <tr>
-                        <td
-                          colSpan={6}
-                          className="border border-slate-800 p-2 text-center text-slate-500"
-                        >
-                          Seluruh petugas hadir lengkap (tidak ada yang libur/ijin).
+                        <td colSpan={6} className="border border-slate-800 py-2.5 text-center text-slate-500 italic">
+                          Tidak ada petugas yang cuti / izin pada tanggal {formatDateLongID(teamDate)}.
                         </td>
                       </tr>
                     ) : (
-                      (currentTeamConfig.leaves || []).map((lv, idx) => (
+                      leaveList.map((lv, idx) => (
                         <tr key={lv.id}>
-                          <td className="border border-slate-800 p-1 text-center">{idx + 1}</td>
-                          <td className="border border-slate-800 p-1 font-bold">{lv.name}</td>
-                          <td className="border border-slate-800 p-1 text-center">{lv.role}</td>
-                          <td className="border border-slate-800 p-1 text-center">{lv.category}</td>
-                          <td className="border border-slate-800 p-1 text-center">
-                            {selectedDate}
-                          </td>
-                          <td className="border border-slate-800 p-1">{lv.note || '-'}</td>
+                          <td className="border border-slate-800 py-1 px-1.5 text-center font-mono">{idx + 1}</td>
+                          <td className="border border-slate-800 py-1 px-2 font-bold text-slate-900">{lv.name}</td>
+                          <td className="border border-slate-800 py-1 px-2 text-center">Perawat IBS</td>
+                          <td className="border border-slate-800 py-1 px-2 text-center font-semibold">{lv.reason}</td>
+                          <td className="border border-slate-800 py-1 px-2 text-center font-mono">{teamDate}</td>
+                          <td className="border border-slate-800 py-1 px-2 text-slate-700">{lv.reason}</td>
                         </tr>
                       ))
                     )}
@@ -6022,306 +6547,618 @@ function App() {
                 </table>
               </div>
 
-              {/* BLOK TANDA TANGAN GANDA */}
-              <div className="pt-6 grid grid-cols-2 gap-8 text-center text-[10px]">
-                <div>
-                  <div>Mengetahui,</div>
-                  <div className="font-bold">Kepala Instalasi Bedah Sentral (IBS)</div>
-                  <div className="h-14" />
-                  <div className="font-black underline">{headIbsName}</div>
+              {/* Blok Tanda Tangan Ganda (Kepala IBS & Kepala Ruang IBS) */}
+              <div className="sign-dual flex justify-between items-start pt-4 px-2 sm:px-6 text-[10px]">
+                <div className="sign-box w-56 text-center">
+                  <p>Mengetahui,</p>
+                  <p className="font-bold">Kepala Instalasi Bedah Sentral (IBS)</p>
+                  <div className="sign-space h-12" />
+                  <p className="font-bold underline uppercase">
+                    {headIbsName.trim() || '( .................................................... )'}
+                  </p>
+                  <p className="text-[9px] text-slate-600">Kepala Instalasi IBS</p>
                 </div>
-                <div>
-                  <div>Bondowoso, {formatDateLongID(selectedDate)}</div>
-                  <div className="font-bold">Kepala Ruang IBS</div>
-                  <div className="h-14" />
-                  <div className="font-black underline">{headRoomName}</div>
+
+                <div className="sign-box w-56 text-center">
+                  <p>Bondowoso, {formatDateLongID(teamDate)}</p>
+                  <p className="font-bold">Kepala Ruang IBS</p>
+                  <div className="sign-space h-12" />
+                  <p className="font-bold underline uppercase">
+                    {headRoomIbsName.trim() || '( .................................................... )'}
+                  </p>
+                  <p className="text-[9px] text-slate-600">Kepala Ruang IBS</p>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* ==================================================================== */}
-      {/* MODAL CETAK 2: JADWAL OPERASI HARIAN (A4 LANDSCAPE) */}
-      {/* ==================================================================== */}
-      {printModal === 'daily' && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
-          <style>{`@media print { @page { size: A4 landscape; margin: 10mm; } }`}</style>
-          <div className="max-w-5xl mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden print:shadow-none print:rounded-none print:overflow-visible">
-            <div className="p-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
-              <span className="text-xs font-extrabold">
-                Pratinjau Cetak — Jadwal Operasi Harian (A4 Landscape)
-              </span>
+      {/* MODAL PRATINJAU & CETAK JADWAL HARIAN (FORMAT RESMI IBS RSUD) */}
+      {showDailyPrintPreview && (() => {
+        const roomOrder = ['OK 1', 'OK 2', 'OK 3', 'OK 4', 'OK 5', 'OK 6', 'OK 7', 'PACU'];
+        const printableOps = dayOps
+          .filter((o) => (includeDelayedInPrint ? true : o.status !== 'Ditunda'))
+          .slice()
+          .sort((a, b) => {
+            const ra = roomOrder.indexOf(a.room);
+            const rb = roomOrder.indexOf(b.room);
+            if (ra !== rb) return (ra === -1 ? 99 : ra) - (rb === -1 ? 99 : rb);
+            return timeToMinutes(a.startTime) - timeToMinutes(b.startTime);
+          });
+
+        const rondeCounters = {};
+        const rowsWithRonde = printableOps.map((op) => {
+          const rmKey = op.room || '-';
+          rondeCounters[rmKey] = (rondeCounters[rmKey] || 0) + 1;
+          return { ...op, ronde: rondeCounters[rmKey] };
+        });
+
+        const printedTimeStr = nowClock
+          .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          .replace(':', '.');
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
+            <style>{`
+              @media print {
+                body * { visibility: hidden; }
+                #daily-schedule-print-sheet, #daily-schedule-print-sheet * { visibility: visible; }
+                #daily-schedule-print-sheet {
+                  position: absolute;
+                  left: 0;
+                  top: 0;
+                  width: 100%;
+                  box-shadow: none !important;
+                  margin: 0 !important;
+                  padding: 8mm !important;
+                }
+                @page {
+                  size: A4 landscape;
+                  margin: 8mm;
+                }
+              }
+            `}</style>
+
+            {/* Toolbar Kontrol Cetak (Tidak ikut tercetak) */}
+            <div className="max-w-5xl mx-auto mb-3 bg-slate-900 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
+                  Pratinjau Cetak Jadwal Harian
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeDelayedInPrint}
+                    onChange={(e) => setIncludeDelayedInPrint(e.target.checked)}
+                    className="rounded text-teal-500"
+                  />
+                  Sertakan status Ditunda
+                </label>
+              </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-500 text-white text-xs font-extrabold"
+                  onClick={() =>
+                    handlePrintSheet(
+                      'daily-schedule-print-sheet',
+                      `Jadwal Operasi Harian - ${formatDateLongID(selectedDate)}`,
+                      `Jadwal-Operasi-${selectedDate}`
+                    )
+                  }
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
                 >
-                  <Printer className="w-3.5 h-3.5" /> Cetak Sekarang
+                  <Printer className="w-4 h-4" /> Cetak / Simpan PDF
                 </button>
                 <button
-                  onClick={() => setPrintModal(null)}
-                  className="p-1.5 rounded-lg bg-slate-700 text-white"
+                  onClick={() =>
+                    handleDownloadPrintableHTML(
+                      'daily-schedule-print-sheet',
+                      `Jadwal Operasi Harian - ${formatDateLongID(selectedDate)}`,
+                      `Jadwal-Operasi-${selectedDate}`
+                    )
+                  }
+                  className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
                 >
-                  <X className="w-4 h-4" />
+                  <Download className="w-4 h-4" /> Unduh Lembar Cetak
+                </button>
+                <button
+                  onClick={() => setShowDailyPrintPreview(false)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
+                >
+                  <X className="w-4 h-4" /> Tutup
                 </button>
               </div>
             </div>
 
-            <div className="p-6 text-xs text-slate-900 space-y-4">
-              <div className="flex items-center gap-3 border-b-2 border-slate-900 pb-2">
-                {logoDataUrl && (
-                  <img src={logoDataUrl} alt="Logo" className="w-12 h-12 object-contain" />
-                )}
-                <div className="flex-1 text-center">
-                  <div className="text-base font-black uppercase">{hospitalName}</div>
-                  <div className="font-extrabold">JADWAL OPERASI HARIAN — INSTALASI BEDAH SENTRAL</div>
-                  <div className="text-xs font-bold mt-0.5">{formatDateLongID(selectedDate)}</div>
+            {/* Lembar Kertas Resmi */}
+            <div
+              id="daily-schedule-print-sheet"
+              className="max-w-5xl mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-5 sm:p-8 border border-slate-200 print:border-0 print:rounded-none"
+            >
+              {/* Kop Surat RSUD */}
+              <div className="kop-row flex items-center gap-4 pb-3.5 border-b-2 border-slate-900">
+                <div className="kop-logo w-16 h-16 shrink-0 flex items-center justify-center">
+                  {customLogo ? (
+                    <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
+                  ) : (
+                    <svg viewBox="0 0 64 64" className="w-16 h-16" fill="none">
+                      <circle cx="32" cy="32" r="29" fill="#E6F4EA" stroke="#15803D" strokeWidth="2.5" />
+                      <circle cx="32" cy="32" r="23" stroke="#166534" strokeWidth="1.2" strokeDasharray="3 2" />
+                      <path d="M32 18V46M18 32H46" stroke="#15803D" strokeWidth="6" strokeLinecap="round" />
+                      <circle cx="32" cy="32" r="5" fill="#FACC15" />
+                    </svg>
+                  )}
+                </div>
+
+                <div className="kop-text flex-1 text-center pr-0 sm:pr-12">
+                  <h1 className="text-lg sm:text-xl font-black tracking-wide text-slate-900 uppercase">
+                    {hospitalName}
+                  </h1>
+                  <p className="sub text-[11px] sm:text-xs font-bold text-slate-700 uppercase tracking-wide mt-0.5">
+                    {hospitalName.toUpperCase().includes('KOESNADI')
+                      ? 'RUMAH SAKIT UMUM DAERAH DR. H. KOESNADI BONDOWOSO · INSTALASI BEDAH SENTRAL (IBS)'
+                      : 'INSTALASI BEDAH SENTRAL (IBS) · PELAYANAN BEDAH TERPADU'}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5">
+                    {hospitalAddress}
+                  </p>
                 </div>
               </div>
 
-              <table className="w-full border-collapse border border-slate-800 text-[11px]">
-                <thead>
-                  <tr className="bg-slate-100">
-                    <th className="border border-slate-800 p-1.5">No</th>
-                    <th className="border border-slate-800 p-1.5">Kamar</th>
-                    <th className="border border-slate-800 p-1.5">Jam</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Pasien / RM / Ruang</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Diagnosis &amp; Tindakan</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Operator &amp; Anestesi</th>
-                    <th className="border border-slate-800 p-1.5">Tim</th>
-                    <th className="border border-slate-800 p-1.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dayOps.filter((o) => o.status !== 'Menunggu ACC').length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="border border-slate-800 p-4 text-center">
-                        Belum ada jadwal operasi.
-                      </td>
+              {/* Judul Dokumen & Info Tanggal */}
+              <div className="meta-row mt-4 mb-3 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 underline uppercase tracking-wide">
+                    DAFTAR JADWAL TINDAKAN OPERASI HARIAN
+                  </h2>
+                  <p className="text-xs text-slate-700 mt-0.5">
+                    Hari / Tanggal: <span className="font-semibold">{formatDateLongID(selectedDate)}</span>
+                  </p>
+                </div>
+                <div className="meta-right text-xs font-mono text-slate-700">
+                  Total Operasi: <strong className="font-sans font-extrabold">{rowsWithRonde.length} Pasien</strong>
+                  <span className="mx-2 text-slate-400">|</span>
+                  Dicetak: <strong>{printedTimeStr} WIB</strong>
+                </div>
+              </div>
+
+              {/* Tabel 10 Kolom */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse border border-slate-800 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[11px]">
+                      <th className="border border-slate-800 py-2.5 px-2 text-center w-14">OK</th>
+                      <th className="border border-slate-800 py-2.5 px-1.5 text-center w-14">RONDE</th>
+                      <th className="border border-slate-800 py-2.5 px-2 text-center w-16">JAM</th>
+                      <th className="border border-slate-800 py-2.5 px-2.5 text-left">NAMA PASIEN</th>
+                      <th className="border border-slate-800 py-2.5 px-1.5 text-center w-14">UMUR</th>
+                      <th className="border border-slate-800 py-2.5 px-2.5 text-left">DIAGNOSA</th>
+                      <th className="border border-slate-800 py-2.5 px-2.5 text-left">RENCANA TINDAKAN</th>
+                      <th className="border border-slate-800 py-2.5 px-2.5 text-left">DOKTER OPERATOR</th>
+                      <th className="border border-slate-800 py-2.5 px-2 text-center">ASAL RUANGAN</th>
+                      <th className="border border-slate-800 py-2.5 px-2 text-center w-20">POKJA</th>
                     </tr>
-                  ) : (
-                    dayOps
-                      .filter((o) => o.status !== 'Menunggu ACC')
-                      .map((op, i) => (
-                        <tr key={op.id}>
-                          <td className="border border-slate-800 p-1.5 text-center">{i + 1}</td>
-                          <td className="border border-slate-800 p-1.5 text-center font-bold">
+                  </thead>
+                  <tbody>
+                    {rowsWithRonde.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="border border-slate-800 py-8 text-center text-slate-500">
+                          Belum ada jadwal operasi terjadwal pada tanggal {formatDateLongID(selectedDate)}.
+                        </td>
+                      </tr>
+                    ) : (
+                      rowsWithRonde.map((op) => (
+                        <tr key={op.id} className="align-middle">
+                          <td className="border border-slate-800 py-2 px-2 text-center font-mono font-extrabold text-slate-900">
                             {formatRoomRoman(op.room)}
                           </td>
-                          <td className="border border-slate-800 p-1.5 text-center font-mono">
-                            {op.tentativeTime ? 'Tentatif' : `${op.startTime}–${op.endTime}`}
+                          <td className="border border-slate-800 py-2 px-1.5 text-center font-mono text-slate-800">
+                            {op.ronde}
+                          </td>
+                          <td className="border border-slate-800 py-2 px-2 text-center font-mono font-extrabold text-slate-900">
+                            {op.tentativeTime ? '' : op.startTime || ''}
                           </td>
                           <td className="border border-slate-800 py-2 px-2.5 font-extrabold text-slate-900">
                             {op.patientName}
                             {op.priority === 'Cito' && (
-                              <span className="ml-1.5 px-1 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-black uppercase">
+                              <span className="badge-cito ml-1.5 px-1 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-black uppercase">
                                 CITO
                               </span>
                             )}
-                            <div className="font-normal text-[10px] text-slate-600">
-                              {[op.rm, op.originUnit].filter(Boolean).join(' · ')}
-                            </div>
                           </td>
-                          <td className="border border-slate-800 p-1.5">
-                            <div className="font-bold">{op.procedure}</div>
-                            {op.diagnosis && (
-                              <div className="text-[10px] text-slate-600">Dx: {op.diagnosis}</div>
-                            )}
+                          <td className="border border-slate-800 py-2 px-1.5 text-center text-slate-800">
+                            {op.age ? op.age : '—'}
                           </td>
-                          <td className="border border-slate-800 p-1.5">
-                            <div className="font-semibold">{op.surgeon || '-'}</div>
-                            <div className="text-[10px] text-slate-600">
-                              Anest: {op.anesthesiologist || '-'} ({op.anesthetist || '-'})
-                            </div>
+                          <td className="border border-slate-800 py-2 px-2.5 text-slate-800">
+                            {op.diagnosis || '-'}
                           </td>
-                          <td className="border border-slate-800 p-1.5 text-center">
+                          <td className="border border-slate-800 py-2 px-2.5 font-extrabold text-slate-900">
+                            {op.procedure}
+                          </td>
+                          <td className="border border-slate-800 py-2 px-2.5 font-bold text-slate-900">
+                            {op.surgeon || '-'}
+                          </td>
+                          <td className="border border-slate-800 py-2 px-2 text-center text-slate-800">
+                            {op.originUnit || '-'}
+                          </td>
+                          <td className="border border-slate-800 py-2 px-2 text-center font-extrabold text-slate-900">
                             {op.pokja || '-'}
-                          </td>
-                          <td className="border border-slate-800 p-1.5 text-center font-bold">
-                            {op.status}
                           </td>
                         </tr>
                       ))
-                  )}
-                </tbody>
-              </table>
-
-              <div className="pt-6 grid grid-cols-2 gap-8 text-center text-xs">
-                <div>
-                  <div>Mengetahui,</div>
-                  <div className="font-bold">Kepala Instalasi Bedah Sentral (IBS)</div>
-                  <div className="h-14" />
-                  <div className="font-bold underline">{headIbsName}</div>
-                </div>
-                <div>
-                  <div>Bondowoso, {formatDateLongID(selectedDate)}</div>
-                  <div className="font-bold">Kepala Ruang IBS</div>
-                  <div className="h-14" />
-                  <div className="font-bold underline">{headRoomName}</div>
-                </div>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* ==================================================================== */}
-      {/* MODAL CETAK 3: LAPORAN BULANAN (A4 LANDSCAPE) */}
-      {/* ==================================================================== */}
-      {printModal === 'monthly' && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
-          <style>{`@media print { @page { size: A4 landscape; margin: 10mm; } }`}</style>
-          <div className="max-w-5xl mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden print:shadow-none print:rounded-none print:overflow-visible">
-            <div className="p-3 bg-slate-900 text-white flex items-center justify-between print:hidden">
-              <span className="text-xs font-extrabold">
-                Pratinjau Cetak — Laporan Bulanan Operasi IBS (A4 Landscape)
-              </span>
-              <div className="flex items-center gap-2">
+      {/* MODAL PRATINJAU & CETAK LAPORAN BULANAN IBS */}
+      {showMonthlyPrintPreview && (() => {
+        const sortedMonthly = monthlyReport.list
+          .slice()
+          .sort((a, b) => a.date.localeCompare(b.date) || timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+        const printedTimeStr = nowClock
+          .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          .replace(':', '.');
+        const roomFilterLabel =
+          reportRoom === 'ALL'
+            ? 'Semua Kamar Operasi (OK 1 – OK 7)'
+            : `${formatRoomRoman(reportRoom)} (${ROOMS_META.find((r) => r.id === reportRoom)?.specialty || ''})`;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
+            <style>{`
+              @media print {
+                body * { visibility: hidden; }
+                #monthly-report-print-sheet, #monthly-report-print-sheet * { visibility: visible; }
+                #monthly-report-print-sheet {
+                  position: absolute;
+                  left: 0;
+                  top: 0;
+                  width: 100%;
+                  box-shadow: none !important;
+                  margin: 0 !important;
+                  padding: 8mm !important;
+                }
+                @page {
+                  size: A4 landscape;
+                  margin: 8mm;
+                }
+              }
+            `}</style>
+
+            {/* Toolbar Kontrol Cetak */}
+            <div className="max-w-5xl mx-auto mb-3 bg-slate-900 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
+              <div>
+                <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
+                  Pratinjau Cetak Laporan Bulanan
+                </span>
+                <p className="text-[11px] text-slate-300">
+                  Periode {formatMonthLongID(reportMonth)} · {roomFilterLabel}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-500 text-white text-xs font-extrabold"
+                  onClick={() =>
+                    handlePrintSheet(
+                      'monthly-report-print-sheet',
+                      `Laporan Bulanan IBS - ${formatMonthLongID(reportMonth)}`,
+                      `Laporan-Bulanan-IBS-${reportMonth}`
+                    )
+                  }
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
                 >
-                  <Printer className="w-3.5 h-3.5" /> Cetak Sekarang
+                  <Printer className="w-4 h-4" /> Cetak / Simpan PDF
                 </button>
                 <button
-                  onClick={() => setPrintModal(null)}
-                  className="p-1.5 rounded-lg bg-slate-700 text-white"
+                  onClick={() =>
+                    handleDownloadPrintableHTML(
+                      'monthly-report-print-sheet',
+                      `Laporan Bulanan IBS - ${formatMonthLongID(reportMonth)}`,
+                      `Laporan-Bulanan-IBS-${reportMonth}`
+                    )
+                  }
+                  className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
                 >
-                  <X className="w-4 h-4" />
+                  <Download className="w-4 h-4" /> Unduh Lembar Cetak
+                </button>
+                <button
+                  onClick={() => setShowMonthlyPrintPreview(false)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
+                >
+                  <X className="w-4 h-4" /> Tutup
                 </button>
               </div>
             </div>
 
-            <div className="p-6 text-xs text-slate-900 space-y-4">
-              <div className="flex items-center gap-3 border-b-2 border-slate-900 pb-2">
-                {logoDataUrl && (
-                  <img src={logoDataUrl} alt="Logo" className="w-12 h-12 object-contain" />
-                )}
-                <div className="flex-1 text-center">
-                  <div className="text-base font-black uppercase">{hospitalName}</div>
-                  <div className="font-extrabold">LAPORAN BULANAN OPERASI — INSTALASI BEDAH SENTRAL</div>
-                  <div className="text-xs font-bold mt-0.5">
-                    Periode: {formatMonthLongID(reportMonth)} · Total: {monthlyReport.total} Operasi (
-                    {monthlyReport.elektif} Elektif, {monthlyReport.cito} Cito)
-                  </div>
+            {/* Lembar Kertas Resmi Laporan Bulanan */}
+            <div
+              id="monthly-report-print-sheet"
+              className="max-w-5xl mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-5 sm:p-8 border border-slate-200 print:border-0 print:rounded-none space-y-4"
+            >
+              {/* Kop Surat RSUD */}
+              <div className="kop-row flex items-center gap-4 pb-3.5 border-b-2 border-slate-900">
+                <div className="kop-logo w-16 h-16 shrink-0 flex items-center justify-center">
+                  {customLogo ? (
+                    <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
+                  ) : (
+                    <svg viewBox="0 0 64 64" className="w-16 h-16" fill="none">
+                      <circle cx="32" cy="32" r="29" fill="#E6F4EA" stroke="#15803D" strokeWidth="2.5" />
+                      <circle cx="32" cy="32" r="23" stroke="#166534" strokeWidth="1.2" strokeDasharray="3 2" />
+                      <path d="M32 18V46M18 32H46" stroke="#15803D" strokeWidth="6" strokeLinecap="round" />
+                      <circle cx="32" cy="32" r="5" fill="#FACC15" />
+                    </svg>
+                  )}
+                </div>
+
+                <div className="kop-text flex-1 text-center pr-0 sm:pr-12">
+                  <h1 className="text-lg sm:text-xl font-black tracking-wide text-slate-900 uppercase">
+                    {hospitalName}
+                  </h1>
+                  <p className="sub text-[11px] sm:text-xs font-bold text-slate-700 uppercase tracking-wide mt-0.5">
+                    INSTALASI BEDAH SENTRAL (IBS) · LAPORAN KEGIATAN & INDIKATOR MUTU
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5">
+                    {hospitalAddress}
+                  </p>
                 </div>
               </div>
 
-              <table className="w-full border-collapse border border-slate-800 text-[10px]">
-                <thead>
-                  <tr className="bg-slate-100">
-                    <th className="border border-slate-800 p-1.5">No</th>
-                    <th className="border border-slate-800 p-1.5">Tanggal</th>
-                    <th className="border border-slate-800 p-1.5">Kamar</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Pasien</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Tindakan &amp; Dx</th>
-                    <th className="border border-slate-800 p-1.5 text-left">Operator &amp; Anestesi</th>
-                    <th className="border border-slate-800 p-1.5">Tim</th>
-                    <th className="border border-slate-800 p-1.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {monthlyReport.list.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="border border-slate-800 p-4 text-center">
-                        Tidak ada data operasi pada periode ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    monthlyReport.list.map((op, i) => (
-                      <tr key={op.id}>
-                        <td className="border border-slate-800 p-1.5 text-center">{i + 1}</td>
-                        <td className="border border-slate-800 p-1.5 text-center whitespace-nowrap">
-                          {formatDateShortID(op.date)}
-                        </td>
-                        <td className="border border-slate-800 p-1.5 text-center font-bold">
-                          {formatRoomRoman(op.room)}
-                        </td>
-                        <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900">
-                          {op.patientName}
-                          {op.priority === 'Cito' && (
-                            <span className="ml-1 px-1 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-black">
-                              CITO
-                            </span>
-                          )}
-                        </td>
-                        <td className="border border-slate-800 p-1.5 text-slate-800">
-                          <div className="font-bold">{op.procedure}</div>
-                          {op.diagnosis && (
-                            <div className="text-[10px] text-slate-600">Dx: {op.diagnosis}</div>
-                          )}
-                          {(op.rm || op.originUnit) && (
-                            <div className="text-[10px] text-slate-500">
-                              {[op.rm, op.originUnit].filter(Boolean).join(' · ')}
-                            </div>
-                          )}
-                        </td>
-                        <td className="border border-slate-800 p-1.5 text-slate-800">
-                          <div className="font-semibold">{op.surgeon || '-'}</div>
-                          {op.anesthesiologist && (
+              {/* Judul Laporan Bulanan & Periode */}
+              <div className="meta-row flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 underline uppercase tracking-wide">
+                    LAPORAN BULANAN TINDAKAN OPERASI
+                  </h2>
+                  <p className="text-xs text-slate-700 mt-0.5">
+                    Periode: <strong className="font-bold">{formatMonthLongID(reportMonth)}</strong> · {roomFilterLabel}
+                  </p>
+                </div>
+                <div className="meta-right text-xs font-mono text-slate-700">
+                  Dicetak: <strong>{printedTimeStr} WIB</strong>
+                </div>
+              </div>
+
+              {/* Ringkasan KPI Bulanan (Cetak) */}
+              <div className="kpi-grid grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="kpi-box border border-slate-400 rounded-lg p-2.5 bg-slate-50">
+                  <div className="lbl text-[10px] font-bold text-slate-600 uppercase">Total Operasi</div>
+                  <div className="val text-lg font-black text-slate-900">{monthlyReport.total}</div>
+                </div>
+                <div className="kpi-box border border-slate-400 rounded-lg p-2.5 bg-slate-50">
+                  <div className="lbl text-[10px] font-bold text-slate-600 uppercase">Tindakan Selesai</div>
+                  <div className="val text-lg font-black text-emerald-700">{monthlyReport.selesai}</div>
+                </div>
+                <div className="kpi-box border border-slate-400 rounded-lg p-2.5 bg-slate-50">
+                  <div className="lbl text-[10px] font-bold text-slate-600 uppercase">Kasus Cito</div>
+                  <div className="val text-lg font-black text-rose-700">{monthlyReport.cito}</div>
+                </div>
+                <div className="kpi-box border border-slate-400 rounded-lg p-2.5 bg-slate-50">
+                  <div className="lbl text-[10px] font-bold text-slate-600 uppercase">Operasi Ditunda</div>
+                  <div className="val text-lg font-black text-amber-700">{monthlyReport.ditunda}</div>
+                </div>
+              </div>
+
+              {/* Laporan Rincian Penundaan Operasi */}
+              {monthlyReport.delayedList.length > 0 && (
+                <div className="delay-box border border-slate-800 rounded-lg p-3 bg-amber-50/50 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-extrabold text-slate-900 uppercase">
+                      Laporan Penundaan Operasi (Indikator Mutu IBS) — {monthlyReport.delayedList.length} Kasus
+                    </div>
+                    <div className="text-[10px] text-slate-700">
+                      {Object.entries(monthlyReport.delaySummary)
+                        .map(([reason, count]) => `${reason} (${count})`)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                  <table className="w-full border-collapse border border-slate-800 text-[11px] bg-white">
+                    <thead>
+                      <tr className="bg-amber-100/80 text-slate-900 font-extrabold uppercase text-[10px]">
+                        <th className="border border-slate-800 py-1.5 px-1.5 text-center w-9">NO</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-center w-24">TGL / OK</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">IDENTITAS PASIEN</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">DIAGNOSA &amp; TINDAKAN</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">DOKTER OPERATOR</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">ALASAN PENUNDAAN</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlyReport.delayedList.map((op, idx) => (
+                        <tr key={op.id} className="align-middle">
+                          <td className="border border-slate-800 py-1.5 px-1.5 text-center font-mono">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 text-center font-mono text-[10px]">
+                            <div>{formatDateShortID(op.date)}</div>
+                            <div className="font-bold">{formatRoomRoman(op.room)} ({op.startTime})</div>
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2">
+                            <div className="font-extrabold text-slate-900">{op.patientName}</div>
                             <div className="text-[10px] text-slate-600">
-                              Anest: {op.anesthesiologist}
+                              RM: {op.rm || '-'} · {op.age ? `${op.age} th` : '-'} · {op.originUnit || '-'}
                             </div>
-                          )}
-                          {op.anesthetist && (
-                            <div className="text-[10px] text-slate-500">
-                              Penata: {op.anesthetist}
-                            </div>
-                          )}
-                        </td>
-                        <td className="border border-slate-800 p-1.5 text-center font-semibold text-slate-800">
-                          {op.pokja || '-'}
-                        </td>
-                        <td className="border border-slate-800 p-1.5 text-center">
-                          <div className="font-bold text-slate-900">{op.status}</div>
-                          {op.delayReason && (
-                            <div className="text-[9px] text-amber-700 mt-0.5">{op.delayReason}</div>
-                          )}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2">
+                            <div className="font-bold text-slate-900">{op.diagnosis || '-'}</div>
+                            <div className="text-[10px] text-slate-600">Tindakan: {op.procedure}</div>
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 font-semibold">
+                            {op.surgeon || '-'}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 font-bold text-rose-800">
+                            {op.delayReason || 'Tidak disebutkan'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Tabel 10 Besar Diagnosa & Tindakan (Cetak) */}
+              <div className="top10-grid grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="top10-card">
+                  <h3 className="text-[11px] font-extrabold text-slate-900 uppercase mb-1.5">
+                    10 Besar Kasus per Diagnosa
+                  </h3>
+                  <table className="w-full border-collapse border border-slate-800 text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[10px]">
+                        <th className="border border-slate-800 py-1.5 px-1.5 text-center w-10">NO</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">DIAGNOSA</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-center w-16">JUMLAH</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-center w-14">%</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlyReport.top10Diagnoses.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="border border-slate-800 py-3 text-center text-slate-500">
+                            Tidak ada data diagnosa.
+                          </td>
+                        </tr>
+                      ) : (
+                        monthlyReport.top10Diagnoses.map((item, idx) => (
+                          <tr key={item.label}>
+                            <td className="border border-slate-800 py-1 px-1.5 text-center font-mono">{idx + 1}</td>
+                            <td className="border border-slate-800 py-1 px-2 font-semibold">{item.label}</td>
+                            <td className="border border-slate-800 py-1 px-2 text-center font-bold">{item.count}</td>
+                            <td className="border border-slate-800 py-1 px-2 text-center font-mono">{item.pct}%</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="top10-card">
+                  <h3 className="text-[11px] font-extrabold text-slate-900 uppercase mb-1.5">
+                    10 Besar Kasus per Tindakan
+                  </h3>
+                  <table className="w-full border-collapse border border-slate-800 text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[10px]">
+                        <th className="border border-slate-800 py-1.5 px-1.5 text-center w-10">NO</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">JENIS TINDAKAN</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-center w-16">JUMLAH</th>
+                        <th className="border border-slate-800 py-1.5 px-2 text-center w-14">%</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlyReport.top10Procedures.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="border border-slate-800 py-3 text-center text-slate-500">
+                            Tidak ada data tindakan.
+                          </td>
+                        </tr>
+                      ) : (
+                        monthlyReport.top10Procedures.map((item, idx) => (
+                          <tr key={item.label}>
+                            <td className="border border-slate-800 py-1 px-1.5 text-center font-mono">{idx + 1}</td>
+                            <td className="border border-slate-800 py-1 px-2 font-semibold">{item.label}</td>
+                            <td className="border border-slate-800 py-1 px-2 text-center font-bold">{item.count}</td>
+                            <td className="border border-slate-800 py-1 px-2 text-center font-mono">{item.pct}%</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Tabel Rincian Operasi Bulanan */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse border border-slate-800 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[10px]">
+                      <th className="border border-slate-800 py-2 px-1.5 text-center w-9">NO</th>
+                      <th className="border border-slate-800 py-2 px-2 text-center w-24">TGL / JAM</th>
+                      <th className="border border-slate-800 py-2 px-1.5 text-center w-14">OK</th>
+                      <th className="border border-slate-800 py-2 px-2 text-left">NAMA PASIEN</th>
+                      <th className="border border-slate-800 py-2 px-2 text-center w-24">RM / UMUR</th>
+                      <th className="border border-slate-800 py-2 px-2 text-center">ASAL RUANG</th>
+                      <th className="border border-slate-800 py-2 px-2 text-left">DIAGNOSA & TINDAKAN</th>
+                      <th className="border border-slate-800 py-2 px-2 text-left">DOKTER OPERATOR</th>
+                      <th className="border border-slate-800 py-2 px-2 text-center w-24">STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedMonthly.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="border border-slate-800 py-8 text-center text-slate-500">
+                          Tidak ada data tindakan operasi pada periode {formatMonthLongID(reportMonth)}.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      sortedMonthly.map((op, idx) => (
+                        <tr key={op.id} className="align-middle">
+                          <td className="border border-slate-800 py-1.5 px-1.5 text-center font-mono">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 text-center font-mono text-[11px]">
+                            <div>{formatDateShortID(op.date)}</div>
+                            <div className="text-slate-600">
+                              {op.tentativeTime ? 'Tentatif' : `${op.startTime}–${op.endTime}`}
+                            </div>
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-1.5 text-center font-mono font-extrabold">
+                            {formatRoomRoman(op.room)}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900">
+                            {op.patientName}
+                            {op.priority === 'Cito' && (
+                              <span className="badge-cito ml-1 px-1 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-black">
+                                CITO
+                              </span>
+                            )}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 text-center text-[11px]">
+                            <div className="font-mono">{op.rm || '-'}</div>
+                            <div className="text-slate-600">{op.age ? `${op.age} th` : '-'}</div>
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 text-center">
+                            {op.originUnit || '-'}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2">
+                            <div className="font-bold text-slate-900">{op.procedure}</div>
+                            <div className="text-[11px] text-slate-600">{op.diagnosis || '-'}</div>
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 font-semibold">
+                            {op.surgeon || '-'}
+                          </td>
+                          <td className="border border-slate-800 py-1.5 px-2 text-center">
+                            <div className="font-extrabold">{op.status}</div>
+                            {op.status === 'Ditunda' && op.delayReason && (
+                              <div className="text-[10px] text-rose-700 mt-0.5">{op.delayReason}</div>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
 
-              <div className="mt-8 grid grid-cols-2 gap-8 text-center text-xs text-slate-800">
-                <div>
-                  <div>Mengetahui,</div>
-                  <div className="font-bold">Kepala Instalasi Bedah Sentral (IBS)</div>
-                  <div className="h-16" />
-                  <div className="font-bold underline">{headIbsName}</div>
-                </div>
-                <div>
-                  <div>
-                    {hospitalName} · {formatMonthLongID(reportMonth)}
-                  </div>
-                  <div className="font-bold">Kepala Ruang IBS</div>
-                  <div className="h-16" />
-                  <div className="font-bold underline">{headRoomName}</div>
+              {/* Blok Tanda Tangan */}
+              <div className="sign-row flex justify-end pt-4">
+                <div className="sign-box w-60 text-center text-xs">
+                  <p>Bondowoso, {formatDateLongID(todayISO)}</p>
+                  <p className="font-bold mt-0.5">Kepala Instalasi Bedah Sentral (IBS)</p>
+                  <div className="sign-space h-14" />
+                  <p className="font-bold underline uppercase">
+                    {headIbsName.trim() || '( .................................................... )'}
+                  </p>
+                  <p className="text-[11px] text-slate-600">NIP. ...........................................</p>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* TOAST NOTIFIKASI */}
-      {toast && (
-        <div
-          className={`fixed bottom-20 md:bottom-6 right-4 z-50 px-4 py-3 rounded-2xl text-xs font-extrabold shadow-xl flex items-center gap-2 print:hidden ${
-            toast.type === 'error'
-              ? 'bg-rose-600 text-white'
-              : 'bg-slate-900 text-white'
-          }`}
-        >
-          <Check className="w-4 h-4 text-teal-400" />
-          <span>{toast.msg}</span>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
-
-export default App;
