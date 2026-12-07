@@ -59,12 +59,12 @@ import {
 // ============================================================================
 // Untuk deployment mandiri di GitHub / Vercel, isi konfigurasi proyek Firebase Anda di bawah ini:
 const MANUAL_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyABkzCpM_YpVHMVnwManhwaKuCq2Tq_g98',
+  authDomain: 'siap-ok-ibs.firebaseapp.com',
+  projectId: 'siap-ok-ibs',
+  storageBucket: 'siap-ok-ibs.firebasestorage.app',
+  messagingSenderId: '1013936794064',
+  appId: '1:1013936794064:web:6c9eddf266f6817168f1d5',
 };
 
 const LOCAL_STORAGE_KEY = 'siap_ok_ibs_data_v1';
