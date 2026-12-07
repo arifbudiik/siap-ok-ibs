@@ -890,6 +890,16 @@ function App() {
   const [filterPriority, setFilterPriority] = useState('ALL');
   const [reportMonth, setReportMonth] = useState(() => todayISO.slice(0, 7));
 
+  // Jaga agar bulan laporan tetap sinkron ke bulan berjalan jika belum diubah manual
+  const prevTodayMonthRef = useRef(todayISO.slice(0, 7));
+  useEffect(() => {
+    const nextMonth = todayISO.slice(0, 7);
+    if (reportMonth === prevTodayMonthRef.current && nextMonth !== prevTodayMonthRef.current) {
+      setReportMonth(nextMonth);
+    }
+    prevTodayMonthRef.current = nextMonth;
+  }, [todayISO, reportMonth]);
+
   // Pengaturan & Master Data (Tersinkron ke Cloud / LocalStorage)
   const [hospitalName, setHospitalName] = useState('RSUD DR. H. KOESNADI BONDOWOSO');
   const [hospitalAddress, setHospitalAddress] = useState(
@@ -1160,6 +1170,7 @@ function App() {
         if (!user) return;
         const opsCol = collection(db, 'artifacts', appId, 'public', 'data', 'operations');
         const settingsDoc = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'main');
+        let lastOpsFromServer = true;
 
         unsubOps = onSnapshot(
           opsCol,
@@ -1175,13 +1186,18 @@ function App() {
                 );
               }
               setOperations(list);
+              lastOpsFromServer = true;
             } else {
               if (!initialCloudSyncedRef.current && !snap.metadata.fromCache) {
                 initialCloudSyncedRef.current = true;
                 knownPendingIdsRef.current = new Set();
               }
-              // Jika koleksi kosong tapi sebelumnya sudah sinkron, ikuti state kosong
-              setOperations((prev) => (snap.metadata.fromCache ? prev : []));
+              // Hindari menimpa data lokal/cached jika koleksi kosong sementara dari cache
+              setOperations((prev) => {
+                if (snap.metadata.fromCache || !lastOpsFromServer) return prev;
+                return [];
+              });
+              lastOpsFromServer = !snap.metadata.fromCache;
             }
           },
           (err) => {
@@ -1649,6 +1665,13 @@ function App() {
       return;
     }
 
+    if (!opForm.tentativeTime && opForm.startTime && opForm.endTime) {
+      if (timeToMinutes(opForm.endTime) <= timeToMinutes(opForm.startTime)) {
+        showToast('Jam selesai harus lebih besar daripada jam mulai.', 'error');
+        return;
+      }
+    }
+
     const isRoomUser = session?.role === 'room';
     const isEdit = Boolean(opForm.id);
     const id = isEdit ? opForm.id : `op-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1657,6 +1680,12 @@ function App() {
     const finalOp = {
       ...cleanForm,
       id,
+      patientName: cleanForm.patientName.trim(),
+      rm: (cleanForm.rm || '').trim(),
+      age: (cleanForm.age || '').trim(),
+      diagnosis: (cleanForm.diagnosis || '').trim(),
+      procedure: cleanForm.procedure.trim(),
+      notes: (cleanForm.notes || '').trim(),
       room: isRoomUser && !isEdit ? '' : cleanForm.room,
       pokja: isRoomUser && !isEdit ? '' : cleanForm.pokja,
       anesthetist: isRoomUser && !isEdit ? '' : cleanForm.anesthetist,
@@ -1903,6 +1932,7 @@ function App() {
 
   const handleClearSampleData = async () => {
     const idsToDelete = operations.map((o) => o.id);
+    knownPendingIdsRef.current = new Set();
     setOperations([]);
     const cleanTeam = { ...teamConfigs };
     Object.keys(cleanTeam).forEach((d) => {
@@ -3129,6 +3159,37 @@ function App() {
           {/* Aksi Cepat Kanan */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
+              onClick={handleToggleSound}
+              className={`p-2 rounded-xl transition ${
+                soundEnabled
+                  ? 'bg-slate-800 hover:bg-slate-700 text-teal-300'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-500'
+              }`}
+              title={
+                soundEnabled
+                  ? 'Suara Notifikasi Aktif (Klik untuk Bisukan)'
+                  : 'Suara Notifikasi Dibisukan'
+              }
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => setNotifOpen((v) => !v)}
+              className={`relative p-2 rounded-xl transition ${
+                notifOpen
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+              }`}
+              title="Notifikasi Pendaftaran & Pengaturan Bunyi"
+            >
+              <Bell className="w-4 h-4" />
+              {pendingAccOps.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
+                  {pendingAccOps.length}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => {
                 setNotifOpen(false);
                 setTvMode('internal');
@@ -4194,7 +4255,14 @@ function App() {
                   <input
                     type="date"
                     value={opForm.date}
-                    onChange={(e) => setOpForm({ ...opForm, date: e.target.value })}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      const nextCfg = teamConfigs[nextDate] || createDefaultTeamConfig();
+                      const nextPenata = opForm.room
+                        ? nextCfg.anesthetistsByRoom?.[opForm.room] || ''
+                        : opForm.anesthetist;
+                      setOpForm({ ...opForm, date: nextDate, anesthetist: nextPenata });
+                    }}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold"
                     required
                   />
@@ -4421,35 +4489,35 @@ function App() {
                 </div>
 
                 {opForm.pokja && opForm.pokja !== 'Tim Cito' && (
-                  <div className="text-xs bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                  <div className="text-xs bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
                     <div className="font-extrabold text-teal-800">
                       Susunan {opForm.pokja} ({formatDateShortID(opForm.date)}):
-                      <div className="flex items-center gap-1.5">
-                        <label className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer">
-                          <Camera className="w-4 h-4 text-teal-600 shrink-0" />{' '}
-                          <span className="truncate">Unggah Logo</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleLogoUpload}
-                            className="hidden"
-                          />
-                        </label>
-                        {logoDataUrl && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setLogoDataUrl('');
-                              await saveSettingsToCloud({ logoDataUrl: '' });
-                              showToast('Logo RSUD dihapus');
-                            }}
-                            title="Hapus Logo RSUD"
-                            className="p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        ['Asisten 1', formDateTeamConfig.pokjas?.[opForm.pokja]?.asisten1],
+                        ['Asisten 2', formDateTeamConfig.pokjas?.[opForm.pokja]?.asisten2],
+                        ['Scrub', formDateTeamConfig.pokjas?.[opForm.pokja]?.scrub],
+                        ['Sirkuler 1', formDateTeamConfig.pokjas?.[opForm.pokja]?.sirkuler1],
+                        ['Sirkuler 2', formDateTeamConfig.pokjas?.[opForm.pokja]?.sirkuler2],
+                      ]
+                        .filter(([, name]) => Boolean(name))
+                        .map(([role, name]) => {
+                          const isLeave = formLeavesSet.has(name);
+                          return (
+                            <span
+                              key={`${role}-${name}`}
+                              className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
+                                isLeave
+                                  ? 'bg-rose-100 border-rose-300 text-rose-800'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {role}: {name}
+                              {isLeave ? ' (Libur/Ijin!)' : ''}
+                            </span>
+                          );
+                        })}
                     </div>
                   </div>
                 )}
@@ -4477,7 +4545,7 @@ function App() {
                               className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
                                 isLeave
                                   ? 'bg-rose-200 border-rose-400 text-rose-900'
-                                  : 'bg-white border-rose-200 text-slate-800'
+                                  : 'bg-white border-rose-200 text-rose-900'
                               }`}
                             >
                               {role}: {name}
@@ -5159,30 +5227,42 @@ function App() {
                           onBlur={() => {
                             const trimmed = adminPin.trim();
                             if (trimmed.length < 4) {
-                              setAdminPin('1234');
-                              saveSettingsToCloud({ adminPin: '1234' });
-                              showToast(
-                                'PIN Admin minimal 4 digit — dikembalikan ke 1234.',
-                                'error'
-                              );
-                            } else {
-                              setAdminPin(trimmed);
-                              saveSettingsToCloud({ adminPin: trimmed });
-                              showToast('PIN Admin OK disimpan');
+                              showToast('PIN Admin minimal 4 digit.', 'error');
+                              return;
                             }
+                            setAdminPin(trimmed);
+                            saveSettingsToCloud({ adminPin: trimmed });
+                            showToast('PIN Admin OK disimpan');
                           }}
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono font-bold"
                         />
                       </div>
-                      <label className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer">
-                        <Camera className="w-4 h-4 text-teal-600" /> Unggah Logo RSUD
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleLogoUpload}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <label className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer">
+                          <Camera className="w-4 h-4 text-teal-600 shrink-0" />{' '}
+                          <span className="truncate">Unggah Logo</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleLogoUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        {logoDataUrl && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setLogoDataUrl('');
+                              await saveSettingsToCloud({ logoDataUrl: '' });
+                              showToast('Logo RSUD dihapus');
+                            }}
+                            title="Hapus Logo RSUD"
+                            className="p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
