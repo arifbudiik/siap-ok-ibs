@@ -14,7 +14,14 @@ import {
   deleteDoc,
   onSnapshot,
   collection,
+  getDocs,
 } from 'firebase/firestore';
+import {
+  getMessaging,
+  getToken,
+  onMessage,
+  isSupported as isMessagingSupported,
+} from 'firebase/messaging';
 import {
   AlertTriangle,
   Bell,
@@ -64,6 +71,10 @@ const USER_FIREBASE_CONFIG = {
   appId: '1:1013936794064:web:6c9eddf266f6817168f1d5',
   measurementId: 'G-WCNSH5WF14',
 };
+
+// Web Push Certificate (VAPID Key) proyek Firebase SIAP-OK IBS
+const FCM_VAPID_KEY =
+  'BD9EPgOlIKx-EiDwhI2NvbwaSu6Fmy1nobXR7-wbMk3VuGfHHsFFWMYQkHTQrJEC78Z3hM06xEsoxgVbrAypx-Y';
 
 const firebaseConfig =
   typeof __firebase_config !== 'undefined' && __firebase_config
@@ -696,6 +707,47 @@ const announceRegistrationVoice = (op, cfg = DEFAULT_NOTIF_SOUND) => {
   }
 };
 
+// Tampilkan notifikasi sistem HP + getar (berfungsi saat aplikasi terbuka / di-minimize)
+const showLocalSystemNotification = async (op) => {
+  if (typeof window === 'undefined') return;
+  const isCito = op?.priority === 'Cito';
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(isCito ? [350, 120, 350, 120, 500] : [200, 100, 200]);
+    } catch {
+      // Abaikan jika perangkat tidak mendukung getar
+    }
+  }
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const title = isCito
+    ? `🚨 CITO BARU · ${op?.originUnit || 'Ruangan'}`
+    : `🔔 Daftar Operasi Baru · ${op?.originUnit || 'Ruangan'}`;
+  const body = `${op?.patientName || 'Pasien baru'} — ${op?.procedure || 'Tindakan operasi'} (Menunggu ACC)`;
+  const options = {
+    body,
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: op?.id || `siap-ok-${Date.now()}`,
+    renotify: true,
+    requireInteraction: isCito,
+    vibrate: isCito ? [350, 120, 350, 120, 500] : [200, 100, 200],
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg?.showNotification) {
+        await reg.showNotification(title, options);
+        return;
+      }
+    }
+    new Notification(title, options);
+  } catch {
+    // Abaikan jika browser membatasi notifikasi lokal
+  }
+};
+
 // ============================================================================
 // KOMPONEN LOGO VEKTOR SIAP-OK / LOGO RSUD
 // ============================================================================
@@ -782,6 +834,17 @@ export default function App() {
     () => collection(db, 'artifacts', appId, 'public', 'data', 'operations'),
     []
   );
+  const pushTokensColRef = useMemo(
+    () => collection(db, 'artifacts', appId, 'public', 'data', 'push_tokens'),
+    []
+  );
+
+  // State Push Notification HP (FCM Background & Notifikasi Sistem)
+  const [pushPermission, setPushPermission] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [pushToken, setPushToken] = useState('');
+  const [pushLoading, setPushLoading] = useState(false);
 
   // 1. Inisialisasi Autentikasi Firebase terlebih dahulu (RULE 3)
   useEffect(() => {
@@ -964,6 +1027,7 @@ export default function App() {
             const cfg = notifSoundRef.current;
             playRegistrationSound(topOp.priority, cfg);
             announceRegistrationVoice(topOp, cfg);
+            showLocalSystemNotification(topOp);
             setIncomingRegAlert({
               op: topOp,
               count: newlyArrived.length,
@@ -1042,6 +1106,133 @@ export default function App() {
     }
   };
 
+  // Daftarkan perangkat Admin OK untuk menerima Push Notification FCM (walau aplikasi ditutup)
+  const handleEnablePushNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast('Browser ini belum mendukung notifikasi sistem HP', 'error');
+      return;
+    }
+    setPushLoading(true);
+    try {
+      const perm = await Notification.requestPermission();
+      setPushPermission(perm);
+      if (perm !== 'granted') {
+        showToast('Izin notifikasi ditolak. Aktifkan lewat setelan browser/HP.', 'error');
+        setPushLoading(false);
+        return;
+      }
+
+      if (!FCM_VAPID_KEY) {
+        showToast('Notifikasi HP lokal & getar aktif! (Isi FCM_VAPID_KEY untuk mode aplikasi tertutup)');
+        setPushLoading(false);
+        return;
+      }
+
+      const supported = await isMessagingSupported().catch(() => false);
+      if (!supported || !('serviceWorker' in navigator)) {
+        showToast('Notifikasi HP lokal aktif (FCM background belum didukung browser ini)');
+        setPushLoading(false);
+        return;
+      }
+
+      const swReg =
+        (await navigator.serviceWorker.getRegistration('/sw.js')) ||
+        (await navigator.serviceWorker.register('/sw.js'));
+      const messaging = getMessaging(firebaseApp);
+      const token = await getToken(messaging, {
+        vapidKey: FCM_VAPID_KEY,
+        serviceWorkerRegistration: swReg,
+      });
+
+      if (token && firebaseUser) {
+        setPushToken(token);
+        const tokenId = token.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', tokenId), {
+          token,
+          role: 'admin',
+          userAgent: navigator.userAgent.slice(0, 120),
+          updatedAt: new Date().toISOString(),
+        });
+        showToast('Push Notifikasi HP (Mode Latar Belakang) berhasil diaktifkan!');
+      } else {
+        showToast('Izin aktif, namun token FCM belum didapat. Coba muat ulang halaman.', 'error');
+      }
+    } catch (err) {
+      console.error('Enable push error:', err);
+      showToast(`Gagal mengaktifkan push: ${err?.message || 'Cek VAPID Key / HTTPS'}`, 'error');
+    } finally {
+      setPushLoading(false);
+    }
+  };
+
+  // Kirim Push Notification FCM ke semua perangkat Admin OK yang terdaftar lewat Vercel API
+  const sendPushToAdmins = async (op) => {
+    if (!firebaseUser) return;
+    try {
+      const snap = await getDocs(pushTokensColRef);
+      const tokenDocs = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data?.token) tokenDocs.push({ id: d.id, token: data.token });
+      });
+      if (tokenDocs.length === 0) return;
+
+      const res = await fetch('/api/send-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tokens: tokenDocs.map((t) => t.token),
+          priority: op.priority || 'Elektif',
+          patientName: op.patientName || '',
+          originUnit: op.originUnit || '',
+          procedure: op.procedure || '',
+          opId: op.id || '',
+        }),
+      });
+      if (res.ok) {
+        const result = await res.json().catch(() => ({}));
+        if (Array.isArray(result.invalidTokens) && result.invalidTokens.length > 0) {
+          const invalidSet = new Set(result.invalidTokens);
+          tokenDocs
+            .filter((t) => invalidSet.has(t.token))
+            .forEach((t) =>
+              deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', t.id)).catch(
+                () => {}
+              )
+            );
+        }
+      }
+    } catch (err) {
+      console.warn('Push API dilewati (lokal/offline):', err?.message);
+    }
+  };
+
+  // Dengarkan pesan FCM saat aplikasi sedang terbuka (foreground)
+  useEffect(() => {
+    let unsubMsg = null;
+    isMessagingSupported()
+      .then((ok) => {
+        if (!ok) return;
+        const messaging = getMessaging(firebaseApp);
+        unsubMsg = onMessage(messaging, (payload) => {
+          const d = payload?.data || {};
+          if (currentUserRef.current?.role === 'admin' || tvModeRef.current === 'internal') {
+            showLocalSystemNotification({
+              id: d.opId,
+              priority: d.priority || 'Elektif',
+              patientName: d.patientName || 'Pasien baru',
+              originUnit: d.originUnit || 'Ruangan',
+              procedure: d.procedure || 'Tindakan operasi',
+            });
+          }
+        });
+      })
+      .catch(() => {});
+    return () => {
+      if (typeof unsubMsg === 'function') unsubMsg();
+    };
+  }, []);
+
   // Auth & Navigasi
   const [currentUser, setCurrentUser] = useState(null); // { role: 'admin'|'unit', name, unitId? }
   const [loginMode, setLoginMode] = useState('admin'); // 'admin' | 'unit'
@@ -1093,12 +1284,26 @@ export default function App() {
     const testCfg = { ...notifSound, enabled: true };
     playRegistrationSound(priority, testCfg);
     announceRegistrationVoice(sampleOp, testCfg);
+    showLocalSystemNotification(sampleOp);
     showToast(
       priority === 'Cito'
         ? 'Tes Alarm Notifikasi CITO diputar'
         : 'Tes Bel Notifikasi ELEKTIF diputar',
       priority === 'Cito' ? 'error' : 'success'
     );
+  };
+
+  const handleTestServerPush = async () => {
+    const sampleOp = {
+      id: `test-push-${Date.now()}`,
+      patientName: 'Tes Push SIAP-OK',
+      originUnit: 'IGD',
+      procedure: 'Uji Coba Notifikasi Latar Belakang',
+      priority: 'Cito',
+    };
+    showLocalSystemNotification(sampleOp);
+    await sendPushToAdmins(sampleOp);
+    showToast('Sinyal uji Push Notifikasi HP telah dikirim');
   };
 
   // Navigasi Tanggal & Sub-Tab
@@ -1579,6 +1784,7 @@ export default function App() {
         };
         setOperations((prev) => [newOp, ...prev]);
         upsertOperationToCloud(newOp);
+        sendPushToAdmins(newOp);
         showToast('Pendaftaran terkirim ke Admin OK (Menunggu ACC)');
       }
       setOpForm(emptyForm);
@@ -5588,6 +5794,67 @@ export default function App() {
                   </button>
                 </div>
               </div>
+            </div>
+
+            {/* Push Notifikasi HP (Mode Latar Belakang / Layar Terkunci) */}
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-teal-700" />
+                    Push Notifikasi HP (Saat Aplikasi Ditutup / Layar Terkunci)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Aktifkan di HP Admin OK agar pendaftaran Elektif &amp; Cito tetap masuk ke bilah notifikasi HP beserta getar.
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                    pushPermission === 'granted'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : pushPermission === 'denied'
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {pushPermission === 'granted'
+                    ? pushToken
+                      ? 'FCM Aktif di HP Ini'
+                      : 'Izin Aktif (Lokal)'
+                    : pushPermission === 'denied'
+                    ? 'Izin Diblokir'
+                    : 'Belum Aktif'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={pushLoading}
+                  onClick={handleEnablePushNotifications}
+                  className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold shadow-sm"
+                >
+                  {pushLoading
+                    ? 'Menghubungkan...'
+                    : pushPermission === 'granted'
+                    ? 'Perbarui Koneksi Push HP Ini'
+                    : 'Aktifkan Notifikasi HP'}
+                </button>
+                {pushPermission === 'granted' && (
+                  <button
+                    type="button"
+                    onClick={handleTestServerPush}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                  >
+                    Tes Push ke HP
+                  </button>
+                )}
+              </div>
+              {!FCM_VAPID_KEY && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  <strong>Catatan Setup:</strong> Notifikasi HP + getar saat aplikasi terbuka sudah aktif. Untuk menerima notifikasi saat aplikasi ditutup total, isi <code>FCM_VAPID_KEY</code> di <code>App.jsx</code> dan tambahkan <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> di Vercel.
+                </p>
+              )}
             </div>
 
             {totalAlerts === 0 ? (
