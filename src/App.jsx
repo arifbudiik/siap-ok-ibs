@@ -807,6 +807,7 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [cloudStatus, setCloudStatus] = useState('connecting'); // 'connecting' | 'online' | 'error'
   const [cloudErrorMsg, setCloudErrorMsg] = useState('');
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   // State Data Utama (Tersinkron Real-Time dengan Firestore)
   const [hospitalName, setHospitalName] = useState('RSUD DR H KOESNADI BONDOWOSO');
@@ -843,7 +844,13 @@ export default function App() {
   const [pushPermission, setPushPermission] = useState(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
-  const [pushToken, setPushToken] = useState('');
+  const [pushToken, setPushToken] = useState(() => {
+    try {
+      return localStorage.getItem('siap_ok_fcm_token_v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const [pushLoading, setPushLoading] = useState(false);
   const [pushError, setPushError] = useState('');
 
@@ -965,6 +972,7 @@ export default function App() {
           }
           if (typeof d.headIbsName === 'string') setHeadIbsName(d.headIbsName);
           if (typeof d.headRoomIbsName === 'string') setHeadRoomIbsName(d.headRoomIbsName);
+          setSettingsLoaded(true);
         } else if (!seededOnce) {
           // Inisialisasi database cloud pertama kali dengan data awal SIAP-OK
           seededOnce = true;
@@ -988,6 +996,7 @@ export default function App() {
                 setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'operations', op.id), op)
               )
             );
+            setSettingsLoaded(true);
           } catch (seedErr) {
             console.error('Gagal inisialisasi awal Firestore:', seedErr);
           }
@@ -1176,6 +1185,11 @@ export default function App() {
 
       if (token && firebaseUser) {
         setPushToken(token);
+        try {
+          localStorage.setItem('siap_ok_fcm_token_v1', token);
+        } catch {
+          // Abaikan error penyimpanan lokal
+        }
         setPushError('');
         const tokenId = token.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', tokenId), {
@@ -1206,82 +1220,114 @@ export default function App() {
     }
   };
 
-  // Kirim Push Notification FCM ke semua perangkat Admin OK yang terdaftar lewat Vercel API
+  // Kirim notifikasi Push FCM ke seluruh HP Admin OK yang terdaftar
   const sendPushToAdmins = async (op) => {
-    if (!firebaseUser) return;
     try {
       const snap = await getDocs(pushTokensColRef);
-      const tokenDocs = [];
-      snap.forEach((d) => {
-        const data = d.data();
-        if (data?.token) tokenDocs.push({ id: d.id, token: data.token });
+      const tokens = [];
+      const tokenDocMap = {};
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d?.token) {
+          tokens.push(d.token);
+          tokenDocMap[d.token] = docSnap.id;
+        }
       });
-      if (tokenDocs.length === 0) return;
+      if (tokens.length === 0) return;
 
       const res = await fetch('/api/send-push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tokens: tokenDocs.map((t) => t.token),
-          priority: op.priority || 'Elektif',
-          patientName: op.patientName || '',
-          originUnit: op.originUnit || '',
-          procedure: op.procedure || '',
-          opId: op.id || '',
+          tokens,
+          priority: op?.priority || 'Elektif',
+          patientName: op?.patientName || '',
+          originUnit: op?.originUnit || '',
+          procedure: op?.procedure || '',
+          opId: op?.id || '',
         }),
       });
+
       if (res.ok) {
-        const result = await res.json().catch(() => ({}));
-        if (Array.isArray(result.invalidTokens) && result.invalidTokens.length > 0) {
-          const invalidSet = new Set(result.invalidTokens);
-          tokenDocs
-            .filter((t) => invalidSet.has(t.token))
-            .forEach((t) =>
-              deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', t.id)).catch(
-                () => {}
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data?.invalidTokens) && data.invalidTokens.length > 0) {
+          await Promise.all(
+            data.invalidTokens
+              .map((t) => tokenDocMap[t])
+              .filter(Boolean)
+              .map((docId) =>
+                deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'push_tokens', docId)).catch(
+                  () => {}
+                )
               )
-            );
+          );
         }
       }
     } catch (err) {
-      console.warn('Push API dilewati (lokal/offline):', err?.message);
+      console.warn('sendPushToAdmins skipped:', err?.message || err);
     }
   };
 
   // Dengarkan pesan FCM saat aplikasi sedang terbuka (foreground)
   useEffect(() => {
-    let unsubMsg = null;
+    let unsub = null;
     isMessagingSupported()
-      .then((ok) => {
-        if (!ok) return;
+      .then((supported) => {
+        if (!supported) return;
         const messaging = getMessaging(firebaseApp);
-        unsubMsg = onMessage(messaging, (payload) => {
-          const d = payload?.data || {};
-          if (currentUserRef.current?.role === 'admin' || tvModeRef.current === 'internal') {
+        unsub = onMessage(messaging, (payload) => {
+          // Saat tab sedang aktif di layar, listener Firestore (onSnapshot) sudah membunyikan alarm & notifikasi
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') return;
+          const data = payload?.data || payload?.notification || {};
+          if (currentUserRef.current?.role === 'admin') {
             showLocalSystemNotification({
-              id: d.opId,
-              priority: d.priority || 'Elektif',
-              patientName: d.patientName || 'Pasien baru',
-              originUnit: d.originUnit || 'Ruangan',
-              procedure: d.procedure || 'Tindakan operasi',
+              id: data.opId || `fcm-${Date.now()}`,
+              priority: data.priority || 'Elektif',
+              originUnit: data.originUnit || 'Ruangan',
+              patientName: data.patientName || 'Pasien baru',
+              procedure: data.procedure || 'Tindakan operasi',
             });
           }
         });
       })
       .catch(() => {});
     return () => {
-      if (typeof unsubMsg === 'function') unsubMsg();
+      if (typeof unsub === 'function') unsub();
     };
   }, []);
 
-  // Auth & Navigasi
-  const [currentUser, setCurrentUser] = useState(null); // { role: 'admin'|'unit', name, unitId? }
+  // Auth & Navigasi (Sesi tersimpan otomatis di perangkat agar tidak auto logout)
+  const SESSION_STORAGE_KEY = 'siap_ok_session_v1';
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && (parsed.role === 'admin' || parsed.role === 'unit') && parsed.name) {
+        return parsed;
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return null;
+  }); // { role: 'admin'|'unit', name, unitId?, pinSnapshot? }
   const [loginMode, setLoginMode] = useState('admin'); // 'admin' | 'unit'
   const [loginUnitId, setLoginUnitId] = useState(units[0]?.id || 'unit-1');
   const [loginPin, setLoginPin] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('beranda');
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.role === 'unit') return 'unit_antrean';
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return 'beranda';
+  });
   const [tvMode, setTvMode] = useState(null); // null | 'internal' | 'waiting'
   const [tvAutoScroll, setTvAutoScroll] = useState(true);
   const tvScrollRef = useRef(null);
@@ -1294,6 +1340,55 @@ export default function App() {
   useEffect(() => {
     tvModeRef.current = tvMode;
   }, [tvMode]);
+
+  // Validasi otomatis sesi tersimpan jika PIN diubah atau akun ruangan dinonaktifkan
+  useEffect(() => {
+    if (!settingsLoaded || !currentUser) return;
+
+    if (currentUser.role === 'admin') {
+      if (currentUser.pinSnapshot && String(adminPin).trim() !== currentUser.pinSnapshot) {
+        try {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch {
+          // Abaikan error penyimpanan lokal
+        }
+        setCurrentUser(null);
+        setTvMode(null);
+        showToast('PIN Admin OK telah diubah, silakan login ulang', 'error');
+      }
+      return;
+    }
+
+    const matchedUnit =
+      units.find((u) => u.id === currentUser.unitId) ||
+      units.find((u) => u.name === currentUser.name);
+
+    if (
+      !matchedUnit ||
+      !matchedUnit.active ||
+      (currentUser.pinSnapshot && String(matchedUnit.pin).trim() !== currentUser.pinSnapshot)
+    ) {
+      try {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch {
+        // Abaikan error penyimpanan lokal
+      }
+      setCurrentUser(null);
+      setTvMode(null);
+      showToast('Sesi ruangan berakhir karena PIN berubah atau akun dinonaktifkan', 'error');
+      return;
+    }
+
+    if (matchedUnit.name !== currentUser.name) {
+      const updatedUser = { ...currentUser, name: matchedUnit.name };
+      setCurrentUser(updatedUser);
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedUser));
+      } catch {
+        // Abaikan error penyimpanan lokal
+      }
+    }
+  }, [settingsLoaded, currentUser, adminPin, units]);
 
   const handleToggleNotifSound = () => {
     unlockAudioContext();
@@ -1728,7 +1823,17 @@ export default function App() {
     setLoginError('');
     if (loginMode === 'admin') {
       if (loginPin.trim() === String(adminPin).trim()) {
-        setCurrentUser({ role: 'admin', name: 'Admin OK' });
+        const sessionUser = {
+          role: 'admin',
+          name: 'Admin OK',
+          pinSnapshot: String(adminPin).trim(),
+        };
+        setCurrentUser(sessionUser);
+        try {
+          localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionUser));
+        } catch {
+          // Abaikan error penyimpanan lokal
+        }
         setActiveTab('beranda');
         setLoginPin('');
         showToast('Berhasil masuk sebagai Admin OK');
@@ -1747,7 +1852,18 @@ export default function App() {
       return;
     }
     if (loginPin.trim() === String(unit.pin).trim()) {
-      setCurrentUser({ role: 'unit', name: unit.name, unitId: unit.id });
+      const sessionUser = {
+        role: 'unit',
+        name: unit.name,
+        unitId: unit.id,
+        pinSnapshot: String(unit.pin).trim(),
+      };
+      setCurrentUser(sessionUser);
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionUser));
+      } catch {
+        // Abaikan error penyimpanan lokal
+      }
       setActiveTab('unit_antrean');
       setLoginPin('');
       showToast(`Masuk sebagai ruangan ${unit.name}`);
@@ -1757,6 +1873,11 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // Abaikan error penyimpanan lokal
+    }
     setCurrentUser(null);
     setTvMode(null);
     setLoginPin('');
@@ -2175,6 +2296,15 @@ export default function App() {
     setHospitalName(nextName);
     setHospitalAddress(nextAddr);
     setAdminPin(nextPin);
+    if (currentUser?.role === 'admin') {
+      const updatedSession = { ...currentUser, pinSnapshot: String(nextPin).trim() };
+      setCurrentUser(updatedSession);
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedSession));
+      } catch {
+        // Abaikan error penyimpanan lokal
+      }
+    }
     saveSettingsToCloud({
       hospitalName: nextName,
       hospitalAddress: nextAddr,
@@ -3439,7 +3569,7 @@ export default function App() {
     pokjaAudit.warnings.length;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 pb-28 md:pb-8 print:pb-0">
+    <div className="min-h-screen bg-slate-50 text-slate-800 pb-28 md:pb-8 print:pb-0 print:min-h-0 print:bg-white">
       <style>{`
         @media (max-width: 767px) {
           input, select, textarea { font-size: 16px !important; }
