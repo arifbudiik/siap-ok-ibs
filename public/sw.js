@@ -19,7 +19,7 @@ self.addEventListener('push', (event) => {
     (isCito ? '🚨 CITO BARU — SIAP-OK IBS' : '🔔 Pendaftaran Operasi Baru — SIAP-OK');
   const body =
     data.body ||
-    `${data.originUnit || 'Ruangan'}: ${data.patientName || 'Pasien baru'} — ${data.procedure || 'Tindakan operasi'}`;
+    `Ruang: ${data.originUnit || '-'} | Pasien: ${data.patientName || 'Pasien baru'} | Dx: ${data.diagnosis || '-'} | Dr. Bedah: ${data.surgeon || '-'}`;
 
   event.waitUntil(
     self.registration.showNotification(title, {
