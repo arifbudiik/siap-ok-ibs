@@ -72,14 +72,22 @@ export default async function handler(req, res) {
 
   try {
     const { projectId, clientEmail, privateKey } = loadServiceAccount();
-    if (!projectId || !clientEmail || !privateKey) {
+    if (!clientEmail || !privateKey) {
       return res.status(500).json({
-        error: 'Environment Variable Firebase Service Account belum diatur di Vercel.',
+        error: 'FIREBASE_SERVICE_ACCOUNT_JSON belum dikonfigurasi di Environment Variables Vercel',
       });
     }
 
-    const { tokens = [], priority = 'Elektif', patientName = '', originUnit = '', procedure = '', opId = '' } =
-      req.body || {};
+    const {
+      tokens = [],
+      priority = 'Elektif',
+      patientName = '',
+      originUnit = '',
+      diagnosis = '',
+      surgeon = '',
+      procedure = '',
+      opId = '',
+    } = req.body || {};
 
     const uniqueTokens = [...new Set(tokens.filter((t) => typeof t === 'string' && t.length > 20))];
     if (uniqueTokens.length === 0) {
@@ -91,7 +99,7 @@ export default async function handler(req, res) {
     const title = isCito
       ? `🚨 CITO BARU · ${originUnit || 'Ruangan'}`
       : `🔔 Daftar Operasi Baru · ${originUnit || 'Ruangan'}`;
-    const body = `${patientName || 'Pasien baru'} — ${procedure || 'Rencana operasi'} (Menunggu ACC)`;
+    const body = `Ruang: ${originUnit || '-'} | Pasien: ${patientName || 'Pasien baru'} | Dx: ${diagnosis || '-'} | Dr. Bedah: ${surgeon || '-'}`;
 
     const invalidTokens = [];
     let sent = 0;
@@ -116,6 +124,8 @@ export default async function handler(req, res) {
                   priority: String(priority),
                   patientName: String(patientName),
                   originUnit: String(originUnit),
+                  diagnosis: String(diagnosis),
+                  surgeon: String(surgeon),
                   procedure: String(procedure),
                   opId: String(opId || Date.now()),
                 },
