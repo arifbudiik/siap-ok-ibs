@@ -6587,7 +6587,12 @@ export default function App() {
           { key: 'perawat3', label: '2. SCRUB NURSE (INSTRUMEN)' },
           { key: 'perawat4', label: '3. PERAWAT SIRKULER 1' },
           { key: 'perawat5', label: '4. PERAWAT SIRKULER 2' },
-        ];
+        ].filter((r) =>
+          teamPrintShowExtraRows
+            ? true
+            : r.key !== 'perawat5' ||
+              [1, 2, 3, 4, 5, 6, 7].some((p) => currentTeamConfig.pokja?.[`Pokja ${p}`]?.perawat5)
+        );
         const leftRooms = ['OK 1', 'OK 2', 'OK 3', 'OK 4'];
         const rightRooms = ['OK 5', 'OK 6', 'OK 7', 'PACU'];
         const dinasSoreNurse = currentTeamConfig.shiftSore?.[0] || '';
@@ -6597,6 +6602,314 @@ export default function App() {
           currentTeamConfig.onCall?.nurse3,
         ].filter(Boolean);
         const leaveList = currentTeamConfig.leaves || [];
+        const printedTimeStr = nowClock
+          .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          .replace(':', '.');
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
+            <style>{`
+              @media print {
+                @page {
+                  size: A4 portrait;
+                  margin: 6mm;
+                }
+                html, body {
+                  width: 100% !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  background: #ffffff !important;
+                  -webkit-text-size-adjust: 100% !important;
+                  text-size-adjust: 100% !important;
+                }
+                #team-schedule-print-sheet {
+                  position: static !important;
+                  width: 100% !important;
+                  max-width: none !important;
+                  box-shadow: none !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  border: 0 !important;
+                  font-size: 9.5pt !important;
+                }
+                #team-schedule-print-sheet .overflow-x-auto {
+                  overflow: visible !important;
+                }
+                #team-schedule-print-sheet h1 { font-size: 13.5pt !important; }
+                #team-schedule-print-sheet h2 { font-size: 11pt !important; }
+                #team-schedule-print-sheet table {
+                  width: 100% !important;
+                  font-size: 8.5pt !important;
+                  table-layout: auto !important;
+                }
+                #team-schedule-print-sheet th,
+                #team-schedule-print-sheet td {
+                  padding: 3.5px 3px !important;
+                  white-space: normal !important;
+                  word-wrap: break-word !important;
+                  overflow-wrap: break-word !important;
+                }
+              }
+            `}</style>
+
+            {/* Toolbar Kontrol Cetak Tim */}
+            <div className="max-w-5xl mx-auto mb-3 bg-slate-900 text-white rounded-2xl px-4 py-3 space-y-2.5 shadow-lg print:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
+                    Pratinjau Cetak Jadwal Tim &amp; Penata
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={teamPrintShowExtraRows}
+                      onChange={(e) => setTeamPrintShowExtraRows(e.target.checked)}
+                      className="rounded text-teal-500"
+                    />
+                    Tampilkan baris Sirkuler 2
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() =>
+                      handlePrintSheet(
+                        'team-schedule-print-sheet',
+                        `Jadwal Tim IBS - ${formatDateLongID(teamDate)}`,
+                        `Jadwal-Tim-IBS-${teamDate}`,
+                        'portrait'
+                      )
+                    }
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
+                  >
+                    <Printer className="w-4 h-4" /> Cetak / Simpan PDF
+                  </button>
+                  <button
+                    onClick={() =>
+                      handleDownloadPrintableHTML(
+                        'team-schedule-print-sheet',
+                        `Jadwal Tim IBS - ${formatDateLongID(teamDate)}`,
+                        `Jadwal-Tim-IBS-${teamDate}`,
+                        false,
+                        'portrait'
+                      )
+                    }
+                    className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Download className="w-4 h-4" /> Unduh Lembar Cetak
+                  </button>
+                  <button
+                    onClick={() => setShowTeamPrintPreview(false)}
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
+                  >
+                    <X className="w-4 h-4" /> Tutup
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+                <input
+                  type="text"
+                  value={headIbsName}
+                  onChange={(e) => setHeadIbsName(e.target.value)}
+                  onBlur={() => saveSettingsToCloud({ headIbsName })}
+                  placeholder="Nama Kepala IBS (opsional untuk tanda tangan)..."
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder:text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={headRoomIbsName}
+                  onChange={(e) => setHeadRoomIbsName(e.target.value)}
+                  onBlur={() => saveSettingsToCloud({ headRoomIbsName })}
+                  placeholder="Nama Kepala Ruang IBS (opsional untuk tanda tangan)..."
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder:text-slate-400"
+                />
+              </div>
+            </div>
+
+            {/* Lembar Kertas Resmi Jadwal Tim & Penata */}
+            <div
+              id="team-schedule-print-sheet"
+              className="max-w-5xl mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-5 sm:p-8 border border-slate-200 print:border-0 print:rounded-none space-y-4"
+            >
+              {/* Kop Surat RSUD */}
+              <div className="kop-row flex items-center gap-4 pb-3 border-b-2 border-slate-900">
+                <div className="kop-logo w-16 h-16 shrink-0 flex items-center justify-center">
+                  {customLogo ? (
+                    <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
+                  ) : (
+                    <svg viewBox="0 0 64 64" className="w-16 h-16" fill="none">
+                      <circle cx="32" cy="32" r="29" fill="#E6F4EA" stroke="#15803D" strokeWidth="2.5" />
+                      <circle cx="32" cy="32" r="23" stroke="#166534" strokeWidth="1.2" strokeDasharray="3 2" />
+                      <path d="M32 18V46M18 32H46" stroke="#15803D" strokeWidth="6" strokeLinecap="round" />
+                      <circle cx="32" cy="32" r="5" fill="#FACC15" />
+                    </svg>
+                  )}
+                </div>
+                <div className="kop-text flex-1 text-center pr-0 sm:pr-12">
+                  <h1 className="text-lg sm:text-xl font-black tracking-wide text-slate-900 uppercase">
+                    {hospitalName}
+                  </h1>
+                  <p className="sub text-[11px] sm:text-xs font-bold text-slate-700 uppercase tracking-wide mt-0.5">
+                    INSTALASI BEDAH SENTRAL (IBS) · JADWAL DINAS HARIAN
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5">{hospitalAddress}</p>
+                </div>
+              </div>
+
+              {/* Judul & Tanggal */}
+              <div className="meta-row flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 underline uppercase tracking-wide">
+                    JADWAL TIM PERAWAT POKJA &amp; PENATA ANESTESI
+                  </h2>
+                  <p className="text-xs text-slate-700 mt-0.5">
+                    Hari / Tanggal: <span className="font-semibold">{formatDateLongID(teamDate)}</span>
+                  </p>
+                </div>
+                <div className="meta-right text-xs font-mono text-slate-700">
+                  Dicetak: <strong>{printedTimeStr} WIB</strong>
+                </div>
+              </div>
+
+              {/* Tabel 1: Susunan Tim Pokja 1-7 */}
+              <div>
+                <div className="sec-head mb-1.5">
+                  <span className="sec-title text-xs font-black uppercase">A. Susunan Tim Perawat Pokja (1 – 7)</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-slate-800 text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[10px]">
+                        <th className="border border-slate-800 py-1.5 px-2 text-left">PERAN</th>
+                        {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                          <th key={p} className="border border-slate-800 py-1.5 px-1.5 text-center">
+                            POKJA {p}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pokjaRows.map((row) => (
+                        <tr key={row.key}>
+                          <td className="border border-slate-800 py-1.5 px-2 font-bold bg-slate-50">
+                            {row.label}
+                          </td>
+                          {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                            <td key={p} className="border border-slate-800 py-1.5 px-1.5 text-center">
+                              {currentTeamConfig.pokja?.[`Pokja ${p}`]?.[row.key] || '-'}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Tabel 2: Penata Anestesi per Kamar OK & PACU */}
+              <div>
+                <div className="sec-head mb-1.5">
+                  <span className="sec-title text-xs font-black uppercase">B. Plotting Penata Anestesi (OK I – VII &amp; PACU)</span>
+                </div>
+                <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[leftRooms, rightRooms].map((group, gIdx) => (
+                    <table key={gIdx} className="w-full border-collapse border border-slate-800 text-[11px]">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[10px]">
+                          <th className="border border-slate-800 py-1.5 px-2 text-center w-20">KAMAR</th>
+                          <th className="border border-slate-800 py-1.5 px-2 text-left">PENATA ANESTESI</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.map((rm) => (
+                          <tr key={rm}>
+                            <td className="border border-slate-800 py-1.5 px-2 text-center font-mono font-bold">
+                              {formatRoomRoman(rm)}
+                            </td>
+                            <td className="border border-slate-800 py-1.5 px-2 font-semibold">
+                              {currentTeamConfig.anesthetistsByRoom?.[rm] || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bagian C: Tim On Call Cito, Dinas Sore, & Libur/Ijin */}
+              <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="cito-box border border-slate-800 p-2.5 text-xs space-y-1">
+                  <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1">
+                    C. Tim On Call Cito &amp; Dinas Sore
+                  </div>
+                  <div><strong>Dr. Bedah On Call:</strong> {currentTeamConfig.onCall?.surgeon || '-'}</div>
+                  <div><strong>Dr. Anestesi On Call:</strong> {currentTeamConfig.onCall?.anesthesiologist || '-'}</div>
+                  <div><strong>Penata On Call:</strong> {currentTeamConfig.onCall?.anesthetist || '-'}</div>
+                  <div><strong>Perawat On Call:</strong> {onCallNurses.length > 0 ? onCallNurses.join(', ') : '-'}</div>
+                  <div><strong>Perawat Dinas Sore:</strong> {dinasSoreNurse || '-'}</div>
+                </div>
+
+                <div className="cito-box border border-slate-800 p-2.5 text-xs space-y-1">
+                  <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1">
+                    D. Perawat Libur / Ijin / Cuti / Pelatihan
+                  </div>
+                  {leaveList.length === 0 ? (
+                    <div className="text-slate-500 italic">Tidak ada perawat ijin / cuti pada tanggal ini.</div>
+                  ) : (
+                    leaveList.map((lv, idx) => (
+                      <div key={lv.id}>
+                        {idx + 1}. <strong>{lv.name}</strong> ({lv.reason})
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Tanda Tangan Ganda */}
+              <div className="sign-dual flex justify-between pt-4 px-2 sm:px-6">
+                <div className="sign-box w-56 text-center text-xs">
+                  <p>Mengetahui,</p>
+                  <p className="font-bold mt-0.5">Kepala Instalasi Bedah Sentral</p>
+                  <div className="sign-space h-14" />
+                  <p className="font-bold underline uppercase">
+                    {headIbsName.trim() || '( ........................................ )'}
+                  </p>
+                </div>
+                <div className="sign-box w-56 text-center text-xs">
+                  <p>Bondowoso, {formatDateLongID(teamDate)}</p>
+                  <p className="font-bold mt-0.5">Kepala Ruang IBS</p>
+                  <div className="sign-space h-14" />
+                  <p className="font-bold underline uppercase">
+                    {headRoomIbsName.trim() || '( ........................................ )'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL PRATINJAU & CETAK JADWAL OPERASI HARIAN */}
+      {showDailyPrintPreview && (() => {
+        const printableOps = dayOps
+          .filter((o) => includeDelayedInPrint || o.status !== 'Ditunda')
+          .slice()
+          .sort((a, b) => {
+            const roomOrder = (r) => ROOMS_META.findIndex((m) => m.id === r);
+            const diffRoom = roomOrder(a.room) - roomOrder(b.room);
+            if (diffRoom !== 0) return diffRoom;
+            return opSortMinutes(a) - opSortMinutes(b);
+          });
+        const rondeCounter = {};
+        const rowsWithRonde = printableOps.map((op) => {
+          const rKey = op.room || 'UNASSIGNED';
+          rondeCounter[rKey] = (rondeCounter[rKey] || 0) + 1;
+          return { ...op, ronde: rondeCounter[rKey] };
+        });
+        const printedTimeStr = nowClock
+          .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          .replace(':', '.');
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
@@ -6672,7 +6985,8 @@ export default function App() {
                     handlePrintSheet(
                       'daily-schedule-print-sheet',
                       `Jadwal Operasi Harian - ${formatDateLongID(selectedDate)}`,
-                      `Jadwal-Operasi-${selectedDate}`
+                      `Jadwal-Operasi-${selectedDate}`,
+                      'portrait'
                     )
                   }
                   className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
@@ -6684,7 +6998,9 @@ export default function App() {
                     handleDownloadPrintableHTML(
                       'daily-schedule-print-sheet',
                       `Jadwal Operasi Harian - ${formatDateLongID(selectedDate)}`,
-                      `Jadwal-Operasi-${selectedDate}`
+                      `Jadwal-Operasi-${selectedDate}`,
+                      false,
+                      'portrait'
                     )
                   }
                   className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
