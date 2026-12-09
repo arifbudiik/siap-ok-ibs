@@ -4214,9 +4214,42 @@ export default function App() {
                     </div>
 
                     {op.status === 'Menunggu ACC' && (
-                      <div className="flex justify-end gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        {confirmDeleteOpId === op.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleDeleteOp(op.id);
+                                setConfirmDeleteOpId(null);
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                            >
+                              Yakin Hapus?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOpId(null)}
+                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOpId(op.id)}
+                            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Hapus
+                          </button>
+                        )}
                         <button
-                          onClick={() => handleStartEditOperation(op)}
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteOpId(null);
+                            handleStartEditOperation(op);
+                          }}
                           className="px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold flex items-center gap-1"
                         >
                           <Edit2 className="w-3.5 h-3.5" /> Edit Pendaftaran
