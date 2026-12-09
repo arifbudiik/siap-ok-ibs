@@ -1,7 +1,7 @@
 // Service Worker Gabungan: PWA (Mode APK) + Push Notification FCM (Mandiri tanpa importScripts)
 // Strategi Network-First agar data Firebase selalu real-time & instalasi SW 100% stabil di Android/iOS.
 
-const CACHE_NAME = 'siap-ok-ibs-v3';
+const CACHE_NAME = 'siap-ok-ibs-v4';
 
 // Tangani pesan Push FCM saat aplikasi ditutup / layar HP terkunci
 self.addEventListener('push', (event) => {
@@ -24,8 +24,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: '/icon.png',
+      badge: '/icon.png',
       tag: data.opId || `siap-ok-${Date.now()}`,
       renotify: true,
       requireInteraction: isCito,
