@@ -726,8 +726,8 @@ const showLocalSystemNotification = async (op) => {
   const body = `${op?.patientName || 'Pasien baru'} — ${op?.procedure || 'Tindakan operasi'} (Menunggu ACC)`;
   const options = {
     body,
-    icon: '/icon.svg',
-    badge: '/icon.svg',
+    icon: '/icon.png',
+    badge: '/icon.png',
     tag: op?.id || `siap-ok-${Date.now()}`,
     renotify: true,
     requireInteraction: isCito,
@@ -2561,64 +2561,113 @@ export default function App() {
     showToast('Laporan Excel (.xls) terformat rapi berhasil diunduh');
   };
 
-  const buildStandalonePrintHTML = (sheetElementId, docTitle, orientation = 'landscape') => {
+  const buildStandalonePrintHTML = (sheetElementId, docTitle, orientation = 'portrait') => {
     const el = document.getElementById(sheetElementId);
     if (!el) return '';
     return `<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${docTitle}</title>
   <style>
-    @page { size: A4 ${orientation}; margin: 8mm; }
+    @page { size: A4 ${orientation}; margin: 6mm; }
     * { box-sizing: border-box; }
-    body {
-      font-family: Arial, Helvetica, sans-serif;
-      color: #0f172a;
+    html, body {
+      width: 100%;
       margin: 0;
-      padding: 8px;
+      padding: 0;
       background: #ffffff;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #0f172a;
+      font-size: 11pt;
+      line-height: 1.35;
+      padding: 8px;
+    }
+    .no-print-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      margin: -8px -8px 12px -8px;
+      background: #0f172a;
+      color: #ffffff;
+      border-bottom: 2px solid #0f766e;
+    }
+    .no-print-btn {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-back { background: #334155; color: #ffffff; }
+    .btn-print { background: #0d9488; color: #ffffff; }
+    @media print {
+      body { padding: 0; }
+      .no-print-bar { display: none !important; }
+    }
     .kop-row { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; border-bottom: 2px solid #0f172a; }
-    .kop-logo { width: 52px; height: 52px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-    .kop-logo img, .kop-logo svg { width: 52px; height: 52px; object-fit: contain; }
+    .kop-logo { width: 54px; height: 54px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .kop-logo img, .kop-logo svg { width: 54px; height: 54px; object-fit: contain; }
     .kop-text { flex: 1; text-align: center; padding-right: 36px; }
-    .kop-text h1 { margin: 0; font-size: 15px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
-    .kop-text p { margin: 2px 0 0; font-size: 10px; color: #334155; }
-    .kop-text .sub { font-weight: 700; text-transform: uppercase; color: #1e293b; }
+    .kop-text h1 { margin: 0; font-size: 15pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
+    .kop-text p { margin: 2px 0 0; font-size: 10pt; color: #334155; }
+    .kop-text .sub { font-weight: 700; text-transform: uppercase; color: #1e293b; font-size: 10.5pt; }
     .meta-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 10px 0 8px; gap: 12px; }
-    .meta-row h2 { margin: 0; font-size: 13px; font-weight: 900; text-decoration: underline; text-transform: uppercase; }
-    .meta-row p { margin: 3px 0 0; font-size: 10px; color: #334155; }
-    .meta-right { font-size: 10px; text-align: right; color: #334155; }
+    .meta-row h2 { margin: 0; font-size: 12.5pt; font-weight: 900; text-decoration: underline; text-transform: uppercase; }
+    .meta-row p { margin: 3px 0 0; font-size: 10.5pt; color: #334155; }
+    .meta-right { font-size: 10pt; text-align: right; color: #334155; }
     .sec-head { display: flex; justify-content: space-between; align-items: flex-end; margin: 10px 0 4px; gap: 8px; }
-    .sec-title { font-size: 10px; font-weight: 900; text-transform: uppercase; color: #0f172a; }
-    .sec-note { font-size: 8.5px; color: #475569; font-style: italic; }
+    .sec-title { font-size: 10.5pt; font-weight: 900; text-transform: uppercase; color: #0f172a; }
+    .sec-note { font-size: 8.5pt; color: #475569; font-style: italic; }
     .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
     .kpi-box { border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
-    .kpi-box .lbl { font-size: 9px; color: #475569; text-transform: uppercase; font-weight: 700; }
-    .kpi-box .val { font-size: 14px; font-weight: 900; margin-top: 2px; }
+    .kpi-box .lbl { font-size: 9pt; color: #475569; text-transform: uppercase; font-weight: 700; }
+    .kpi-box .val { font-size: 14pt; font-weight: 900; margin-top: 2px; }
     .top10-grid, .two-col-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 8px; }
-    .top10-card h3 { margin: 0 0 5px; font-size: 10px; font-weight: 800; text-transform: uppercase; color: #0f172a; }
-    .cito-box { border: 1px solid #1e293b; padding: 6px 8px; font-size: 9.5px; line-height: 1.45; }
-    .cito-box-title { font-weight: 900; font-size: 9.5px; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 4px; }
-    .delay-box { border: 1px solid #cbd5e1; padding: 8px 10px; margin-bottom: 10px; font-size: 10px; background: #fffbeb; }
-    table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
-    th, td { border: 1px solid #1e293b; padding: 4px 5px; vertical-align: middle; }
-    th { background: #f1f5f9; font-weight: 800; text-transform: uppercase; font-size: 8.5px; }
+    .top10-card h3 { margin: 0 0 5px; font-size: 10.5pt; font-weight: 800; text-transform: uppercase; color: #0f172a; }
+    .cito-box { border: 1px solid #1e293b; padding: 6px 8px; font-size: 10pt; line-height: 1.45; }
+    .cito-box-title { font-weight: 900; font-size: 10pt; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 4px; }
+    .delay-box { border: 1px solid #cbd5e1; padding: 8px 10px; margin-bottom: 10px; font-size: 10pt; background: #fffbeb; }
+    .overflow-x-auto { overflow: visible !important; }
+    table { width: 100%; border-collapse: collapse; font-size: 9pt; table-layout: auto; }
+    th, td {
+      border: 1px solid #1e293b;
+      padding: 4px 4px;
+      vertical-align: middle;
+      white-space: normal;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+    th { background: #f1f5f9; font-weight: 800; text-transform: uppercase; font-size: 8.5pt; }
     .text-center { text-align: center; }
     .text-left { text-align: left; }
     .font-bold, .font-extrabold { font-weight: 700; }
     .font-mono { font-family: "Courier New", Courier, monospace; }
-    .badge-cito { display: inline-block; margin-left: 4px; padding: 1px 4px; background: #ffe4e6; color: #9f1239; font-size: 8.5px; font-weight: 800; border-radius: 3px; }
+    .badge-cito { display: inline-block; margin-left: 4px; padding: 1px 4px; background: #ffe4e6; color: #9f1239; font-size: 8.5pt; font-weight: 800; border-radius: 3px; }
     .sign-row { display: flex; justify-content: flex-end; margin-top: 18px; }
     .sign-dual { display: flex; justify-content: space-between; margin-top: 18px; padding: 0 16px; }
-    .sign-box { width: 220px; text-align: center; font-size: 10px; }
+    .sign-box { width: 220px; text-align: center; font-size: 10pt; }
     .sign-space { height: 46px; }
   </style>
 </head>
 <body>
+  <div class="no-print-bar">
+    <button type="button" class="no-print-btn btn-back" onclick="if(window.opener){window.close();}else if(history.length>1){history.back();}else{window.location.href='/';}">← Kembali ke Aplikasi</button>
+    <button type="button" class="no-print-btn btn-print" onclick="window.print();">Cetak / Simpan PDF</button>
+  </div>
   ${el.innerHTML}
   <script>
     window.onload = function() {
@@ -2632,10 +2681,36 @@ export default function App() {
 </html>`;
   };
 
-  const handlePrintSheet = (sheetElementId, docTitle, fileName, orientation = 'landscape') => {
+  const handlePrintSheet = (sheetElementId, docTitle, fileName, orientation = 'portrait') => {
     const html = buildStandalonePrintHTML(sheetElementId, docTitle, orientation);
     if (!html) {
       showToast('Lembar cetak tidak ditemukan', 'error');
+      return;
+    }
+
+    // Khusus HP (Android & iPhone/iPad) atau mode PWA Layar Utama (standalone),
+    // cetak langsung dari jendela aktif agar font PDF konsisten (tidak mengecil) dan langsung kembali ke aplikasi.
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isMobileOrTablet =
+      /Android|iPad|iPhone|iPod/i.test(ua) ||
+      (typeof navigator !== 'undefined' &&
+        navigator.platform === 'MacIntel' &&
+        navigator.maxTouchPoints > 1);
+    const isStandalone =
+      typeof window !== 'undefined' &&
+      (window.navigator?.standalone === true ||
+        window.matchMedia?.('(display-mode: standalone)').matches);
+
+    if (isMobileOrTablet || isStandalone) {
+      const prevTitle = document.title;
+      document.title = docTitle;
+      try {
+        window.print();
+      } finally {
+        setTimeout(() => {
+          document.title = prevTitle;
+        }, 500);
+      }
       return;
     }
 
@@ -2667,7 +2742,7 @@ export default function App() {
     docTitle,
     fileName,
     fromFallback = false,
-    orientation = 'landscape'
+    orientation = 'portrait'
   ) => {
     const html = buildStandalonePrintHTML(sheetElementId, docTitle, orientation);
     if (!html) return;
@@ -3566,7 +3641,13 @@ export default function App() {
       </header>
 
       {/* KONTEN UTAMA */}
-      <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+      <main
+        className={`max-w-7xl mx-auto px-4 py-5 space-y-5 ${
+          showDailyPrintPreview || showMonthlyPrintPreview || showTeamPrintPreview
+            ? 'print:hidden'
+            : ''
+        }`}
+      >
         {/* BANNER NOTIFIKASI PENDAFTARAN OPERASI BARU (ELEKTIF & CITO) */}
         {isAdminUser && incomingRegAlert?.op && (
           <div
@@ -6521,414 +6602,50 @@ export default function App() {
           <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
             <style>{`
               @media print {
-                body * { visibility: hidden; }
-                #team-schedule-print-sheet, #team-schedule-print-sheet * { visibility: visible; }
-                #team-schedule-print-sheet {
-                  position: absolute;
-                  left: 0;
-                  top: 0;
-                  width: 100%;
-                  box-shadow: none !important;
-                  margin: 0 !important;
-                  padding: 8mm !important;
-                }
                 @page {
                   size: A4 portrait;
-                  margin: 8mm;
+                  margin: 6mm;
                 }
-              }
-            `}</style>
-
-            {/* Toolbar Kontrol Cetak (Tidak ikut tercetak) */}
-            <div className="max-w-4xl mx-auto mb-3 bg-slate-900 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
-                  Pratinjau Cetak Jadwal Tim &amp; Penata
-                </span>
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={teamPrintShowExtraRows}
-                    onChange={(e) => setTeamPrintShowExtraRows(e.target.checked)}
-                    className="rounded text-teal-500"
-                  />
-                  Baris Cadangan &amp; Fasilitas Kamar
-                </label>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() =>
-                    handlePrintSheet(
-                      'team-schedule-print-sheet',
-                      `Papan Susunan Tim Operasi - ${formatDateLongID(teamDate)}`,
-                      `Jadwal-Tim-IBS-${teamDate}`,
-                      'portrait'
-                    )
-                  }
-                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
-                >
-                  <Printer className="w-4 h-4" /> Cetak / Simpan PDF
-                </button>
-                <button
-                  onClick={() =>
-                    handleDownloadPrintableHTML(
-                      'team-schedule-print-sheet',
-                      `Papan Susunan Tim Operasi - ${formatDateLongID(teamDate)}`,
-                      `Jadwal-Tim-IBS-${teamDate}`,
-                      false,
-                      'portrait'
-                    )
-                  }
-                  className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-amber-200 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Download className="w-4 h-4" /> Unduh Lembar Cetak
-                </button>
-                <button
-                  onClick={() => setShowTeamPrintPreview(false)}
-                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
-                >
-                  <X className="w-4 h-4" /> Tutup
-                </button>
-              </div>
-            </div>
-
-            {/* Input Opsional Nama Pejabat Penandatangan (Tidak ikut tercetak) */}
-            <div className="max-w-4xl mx-auto mb-3 bg-white rounded-xl px-4 py-2.5 border border-slate-200 flex flex-wrap items-center gap-3 text-xs print:hidden">
-              <span className="font-bold text-slate-600">Nama Pejabat TTD (Tersimpan Otomatis):</span>
-              <input
-                type="text"
-                value={headIbsName}
-                onChange={(e) => setHeadIbsName(e.target.value)}
-                onBlur={() => saveSettingsToCloud({ headIbsName: headIbsName.trim() })}
-                placeholder="Nama Kepala IBS (kiri)"
-                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-200"
-              />
-              <input
-                type="text"
-                value={headRoomIbsName}
-                onChange={(e) => setHeadRoomIbsName(e.target.value)}
-                onBlur={() => saveSettingsToCloud({ headRoomIbsName: headRoomIbsName.trim() })}
-                placeholder="Nama Kepala Ruang IBS (kanan)"
-                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-200"
-              />
-            </div>
-
-            {/* Lembar Kertas Resmi Susunan Tim Operasi */}
-            <div
-              id="team-schedule-print-sheet"
-              className="max-w-4xl mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-5 sm:p-7 border border-slate-200 print:border-0 print:rounded-none space-y-3"
-            >
-              {/* Kop Surat RSUD */}
-              <div className="kop-row flex items-center gap-3.5 pb-2.5 border-b-2 border-slate-900">
-                <div className="kop-logo w-14 h-14 shrink-0 flex items-center justify-center">
-                  {customLogo ? (
-                    <img src={customLogo} alt="Logo RSUD" className="w-full h-full object-contain" />
-                  ) : (
-                    <svg viewBox="0 0 64 64" className="w-14 h-14" fill="none">
-                      <circle cx="32" cy="32" r="29" fill="#E6F4EA" stroke="#15803D" strokeWidth="2.5" />
-                      <circle cx="32" cy="32" r="23" stroke="#166534" strokeWidth="1.2" strokeDasharray="3 2" />
-                      <path d="M32 18V46M18 32H46" stroke="#15803D" strokeWidth="6" strokeLinecap="round" />
-                      <circle cx="32" cy="32" r="5" fill="#FACC15" />
-                    </svg>
-                  )}
-                </div>
-
-                <div className="kop-text flex-1 text-center pr-0 sm:pr-10">
-                  <h1 className="text-base sm:text-lg font-black tracking-wide text-slate-900 uppercase">
-                    {hospitalName}
-                  </h1>
-                  <p className="sub text-[10px] sm:text-xs font-bold text-slate-700 uppercase tracking-wide">
-                    INSTALASI BEDAH SENTRAL (IBS)
-                  </p>
-                  <p className="text-[9px] sm:text-[10px] text-slate-600">{hospitalAddress}</p>
-                  <p className="text-[11px] sm:text-xs font-black text-slate-900 uppercase underline mt-1">
-                    PAPAN SUSUNAN TIM OPERASI, TIM CITO &amp; PENATA ANESTESI
-                  </p>
-                  <p className="text-[10px] sm:text-[11px] font-semibold text-slate-800">
-                    Hari / Tanggal: <strong>{formatDateLongID(teamDate)}</strong>
-                  </p>
-                </div>
-              </div>
-
-              {/* BAGIAN 1: SUSUNAN TIM POKJA 1 - 7 */}
-              <div>
-                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
-                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
-                    1. SUSUNAN TIM POKJA 1 – 7 (TIM PERAWAT BEDAH IBS)
-                  </span>
-                  <span className="sec-note text-[9px] italic text-slate-500">
-                    *Seluruh kamar operasi (OK I s/d OK VII) fleksibel dan dapat digunakan untuk semua SMF bedah
-                  </span>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse border border-slate-800 text-[10px]">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
-                        <th className="border border-slate-800 py-1.5 px-2 text-left w-36">POSISI / PERAN TIM</th>
-                        {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                          <th key={p} className="border border-slate-800 py-1.5 px-1.5 text-center">
-                            POKJA {p}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pokjaRows.map((row) => (
-                        <tr key={row.key}>
-                          <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
-                            {row.label}
-                          </td>
-                          {[1, 2, 3, 4, 5, 6, 7].map((p) => {
-                            const pKey = `Pokja ${p}`;
-                            const nurseName = currentTeamConfig.pokja?.[pKey]?.[row.key] || '-';
-                            return (
-                              <td
-                                key={pKey}
-                                className="border border-slate-800 py-1.5 px-1.5 text-center font-semibold text-slate-900"
-                              >
-                                {nurseName}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-
-                      {teamPrintShowExtraRows && (
-                        <>
-                          <tr>
-                            <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
-                              PERSONEL CADANGAN (BACKUP)
-                            </td>
-                            {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                              <td
-                                key={p}
-                                className="border border-slate-800 py-1.5 px-1.5 text-center text-slate-500 italic"
-                              >
-                                ................................
-                              </td>
-                            ))}
-                          </tr>
-                          <tr>
-                            <td className="border border-slate-800 py-1.5 px-2 font-extrabold text-slate-900 bg-slate-50/60">
-                              KETERANGAN / FASILITAS
-                            </td>
-                            {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                              <td
-                                key={p}
-                                className="border border-slate-800 py-1.5 px-1.5 text-center text-[9px] text-slate-700"
-                              >
-                                Siaga Bedah Terpadu (Semua SMF)
-                              </td>
-                            ))}
-                          </tr>
-                        </>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* BAGIAN 2: PENUGASAN PENATA ANESTESI (PER KAMAR OK & PACU) */}
-              <div>
-                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
-                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
-                    2. PENUGASAN PENATA ANESTESI (PER KAMAR OK &amp; PACU)
-                  </span>
-                  <span className="sec-note text-[9px] italic text-slate-500">
-                    *Ditempatkan mandiri per OK &amp; PACU (Petugas PACU / Penata Anestesi standby)
-                  </span>
-                </div>
-                <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {[leftRooms, rightRooms].map((group, gIdx) => (
-                    <table key={gIdx} className="w-full border-collapse border border-slate-800 text-[10px]">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
-                          <th className="border border-slate-800 py-1 px-2 text-center w-24">
-                            {gIdx === 0 ? 'KAMAR BEDAH' : 'KAMAR BEDAH / RUANG'}
-                          </th>
-                          <th className="border border-slate-800 py-1 px-2 text-left">
-                            PENATA ANESTESI STANDBY
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {group.map((rmId) => (
-                          <tr key={rmId}>
-                            <td className="border border-slate-800 py-1 px-2 text-center font-extrabold text-slate-900">
-                              {rmId === 'PACU' ? 'Ruang Pemulihan (PACU)' : formatRoomRoman(rmId)}
-                            </td>
-                            <td className="border border-slate-800 py-1 px-2 font-semibold text-slate-900">
-                              {currentTeamConfig.anesthetistsByRoom?.[rmId] || '-'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ))}
-                </div>
-              </div>
-
-              {/* BAGIAN 3: PELAYANAN OPERASI CITO IBS (14:00 - 07:00 WIB) */}
-              <div>
-                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
-                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
-                    3. PELAYANAN OPERASI CITO IBS (14:00 – 07:00 WIB)
-                  </span>
-                </div>
-                <div className="two-col-grid grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[10px]">
-                  <div className="cito-box border border-slate-800 p-2.5 space-y-1">
-                    <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1">
-                      A. DINAS SORE (14:00 – 21:00 WIB)
-                    </div>
-                    <div>
-                      <strong>Perawat Jaga Sore (1 Perawat):</strong>{' '}
-                      {dinasSoreNurse || '-'}
-                    </div>
-                    <div className="text-[9px] text-slate-600 italic">
-                      *Pelayanan operasi lanjutan dinas pagi serta kesiapan kamar operasi sore
-                    </div>
-                    <div className="text-[9px] text-slate-700">
-                      <strong>Catatan:</strong> Dinas Sore (14:00 – 21:00 WIB) — 1 Perawat Jaga
-                    </div>
-                  </div>
-
-                  <div className="cito-box border border-slate-800 p-2.5 space-y-0.5">
-                    <div className="cito-box-title font-black uppercase border-b border-slate-300 pb-1 mb-1">
-                      B. TIM ON CALL CITO (14:00 – 07:00 WIB)
-                    </div>
-                    <div>
-                      <strong>Dokter Bedah (Sp.B / SMF):</strong> {currentTeamConfig.onCall?.surgeon || '-'}
-                    </div>
-                    <div>
-                      <strong>Dokter Anestesi (Sp.An):</strong> {currentTeamConfig.onCall?.anesthesiologist || '-'}
-                    </div>
-                    <div>
-                      <strong>Penata Anestesi On Call:</strong> {currentTeamConfig.onCall?.anesthetist || '-'}
-                    </div>
-                    <div>
-                      <strong>Tim Perawat On Call ({onCallNurses.length} Perawat):</strong>{' '}
-                      {onCallNurses.length > 0 ? onCallNurses.join(', ') : '-'}
-                    </div>
-                    <div className="text-[9px] text-slate-700 pt-0.5">
-                      <strong>Catatan:</strong> Tim On Call CITO (14:00 – 07:00 WIB) — Standby Siaga Operasi CITO
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* BAGIAN 4: STATUS LIBUR & IZIN PETUGAS IBS */}
-              <div>
-                <div className="sec-head flex flex-wrap items-end justify-between gap-1 mb-1">
-                  <span className="sec-title text-[11px] font-black uppercase text-slate-900">
-                    4. STATUS LIBUR &amp; IZIN PETUGAS IBS
-                  </span>
-                  <span className="sec-note text-[9px] italic text-slate-500">
-                    *Daftar perawat, penata anestesi, dan dokter yang sedang cuti, libur rutin, atau izin
-                  </span>
-                </div>
-                <table className="w-full border-collapse border border-slate-800 text-[10px]">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-900 font-extrabold uppercase text-[9px]">
-                      <th className="border border-slate-800 py-1 px-1.5 text-center w-9">NO</th>
-                      <th className="border border-slate-800 py-1 px-2 text-left">NAMA STAF</th>
-                      <th className="border border-slate-800 py-1 px-2 text-center w-24">PERAN / PROFESI</th>
-                      <th className="border border-slate-800 py-1 px-2 text-center w-32">KATEGORI DINAS / IZIN</th>
-                      <th className="border border-slate-800 py-1 px-2 text-center w-24">TANGGAL</th>
-                      <th className="border border-slate-800 py-1 px-2 text-left">KETERANGAN</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaveList.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="border border-slate-800 py-2.5 text-center text-slate-500 italic">
-                          Tidak ada petugas yang cuti / izin pada tanggal {formatDateLongID(teamDate)}.
-                        </td>
-                      </tr>
-                    ) : (
-                      leaveList.map((lv, idx) => (
-                        <tr key={lv.id}>
-                          <td className="border border-slate-800 py-1 px-1.5 text-center font-mono">{idx + 1}</td>
-                          <td className="border border-slate-800 py-1 px-2 font-bold text-slate-900">{lv.name}</td>
-                          <td className="border border-slate-800 py-1 px-2 text-center">Perawat IBS</td>
-                          <td className="border border-slate-800 py-1 px-2 text-center font-semibold">{lv.reason}</td>
-                          <td className="border border-slate-800 py-1 px-2 text-center font-mono">{teamDate}</td>
-                          <td className="border border-slate-800 py-1 px-2 text-slate-700">{lv.reason}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Blok Tanda Tangan Ganda (Kepala IBS & Kepala Ruang IBS) */}
-              <div className="sign-dual flex justify-between items-start pt-4 px-2 sm:px-6 text-[10px]">
-                <div className="sign-box w-56 text-center">
-                  <p>Mengetahui,</p>
-                  <p className="font-bold">Kepala Instalasi Bedah Sentral (IBS)</p>
-                  <div className="sign-space h-12" />
-                  <p className="font-bold underline uppercase">
-                    {headIbsName.trim() || '( .................................................... )'}
-                  </p>
-                  <p className="text-[9px] text-slate-600">Kepala Instalasi IBS</p>
-                </div>
-
-                <div className="sign-box w-56 text-center">
-                  <p>Bondowoso, {formatDateLongID(teamDate)}</p>
-                  <p className="font-bold">Kepala Ruang IBS</p>
-                  <div className="sign-space h-12" />
-                  <p className="font-bold underline uppercase">
-                    {headRoomIbsName.trim() || '( .................................................... )'}
-                  </p>
-                  <p className="text-[9px] text-slate-600">Kepala Ruang IBS</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* MODAL PRATINJAU & CETAK JADWAL HARIAN (FORMAT RESMI IBS RSUD) */}
-      {showDailyPrintPreview && (() => {
-        const roomOrder = ['OK 1', 'OK 2', 'OK 3', 'OK 4', 'OK 5', 'OK 6', 'OK 7', 'PACU'];
-        const printableOps = dayOps
-          .filter((o) => (includeDelayedInPrint ? true : o.status !== 'Ditunda'))
-          .slice()
-          .sort((a, b) => {
-            const ra = roomOrder.indexOf(a.room);
-            const rb = roomOrder.indexOf(b.room);
-            if (ra !== rb) return (ra === -1 ? 99 : ra) - (rb === -1 ? 99 : rb);
-            return timeToMinutes(a.startTime) - timeToMinutes(b.startTime);
-          });
-
-        const rondeCounters = {};
-        const rowsWithRonde = printableOps.map((op) => {
-          const rmKey = op.room || '-';
-          rondeCounters[rmKey] = (rondeCounters[rmKey] || 0) + 1;
-          return { ...op, ronde: rondeCounters[rmKey] };
-        });
-
-        const printedTimeStr = nowClock
-          .toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-          .replace(':', '.');
-
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
-            <style>{`
-              @media print {
-                body * { visibility: hidden; }
-                #daily-schedule-print-sheet, #daily-schedule-print-sheet * { visibility: visible; }
+                html, body {
+                  width: 100% !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  background: #ffffff !important;
+                  -webkit-text-size-adjust: 100% !important;
+                  text-size-adjust: 100% !important;
+                }
                 #daily-schedule-print-sheet {
-                  position: absolute;
-                  left: 0;
-                  top: 0;
-                  width: 100%;
+                  position: static !important;
+                  width: 100% !important;
+                  max-width: none !important;
                   box-shadow: none !important;
                   margin: 0 !important;
-                  padding: 8mm !important;
+                  padding: 0 !important;
+                  border: 0 !important;
+                  font-size: 9.5pt !important;
                 }
-                @page {
-                  size: A4 landscape;
-                  margin: 8mm;
+                #daily-schedule-print-sheet .overflow-x-auto {
+                  overflow: visible !important;
+                }
+                #daily-schedule-print-sheet h1 { font-size: 13.5pt !important; }
+                #daily-schedule-print-sheet h2 { font-size: 11pt !important; }
+                #daily-schedule-print-sheet p,
+                #daily-schedule-print-sheet .meta-right { font-size: 9pt !important; }
+                #daily-schedule-print-sheet table {
+                  width: 100% !important;
+                  font-size: 8.5pt !important;
+                  table-layout: auto !important;
+                }
+                #daily-schedule-print-sheet th {
+                  font-size: 8pt !important;
+                  padding: 3.5px 3px !important;
+                }
+                #daily-schedule-print-sheet td {
+                  font-size: 8.5pt !important;
+                  padding: 3.5px 3px !important;
+                  white-space: normal !important;
+                  word-wrap: break-word !important;
+                  overflow-wrap: break-word !important;
                 }
               }
             `}</style>
@@ -7125,20 +6842,44 @@ export default function App() {
           <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-2 sm:p-6 print:p-0 print:bg-white print:static print:inset-auto print:overflow-visible">
             <style>{`
               @media print {
-                body * { visibility: hidden; }
-                #monthly-report-print-sheet, #monthly-report-print-sheet * { visibility: visible; }
+                @page {
+                  size: A4 portrait;
+                  margin: 6mm;
+                }
+                html, body {
+                  width: 100% !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  background: #ffffff !important;
+                  -webkit-text-size-adjust: 100% !important;
+                  text-size-adjust: 100% !important;
+                }
                 #monthly-report-print-sheet {
-                  position: absolute;
-                  left: 0;
-                  top: 0;
-                  width: 100%;
+                  position: static !important;
+                  width: 100% !important;
+                  max-width: none !important;
                   box-shadow: none !important;
                   margin: 0 !important;
-                  padding: 8mm !important;
+                  padding: 0 !important;
+                  border: 0 !important;
+                  font-size: 9.5pt !important;
                 }
-                @page {
-                  size: A4 landscape;
-                  margin: 8mm;
+                #monthly-report-print-sheet .overflow-x-auto {
+                  overflow: visible !important;
+                }
+                #monthly-report-print-sheet h1 { font-size: 13.5pt !important; }
+                #monthly-report-print-sheet h2 { font-size: 11pt !important; }
+                #monthly-report-print-sheet table {
+                  width: 100% !important;
+                  font-size: 8.5pt !important;
+                  table-layout: auto !important;
+                }
+                #monthly-report-print-sheet th,
+                #monthly-report-print-sheet td {
+                  padding: 3.5px 3px !important;
+                  white-space: normal !important;
+                  word-wrap: break-word !important;
+                  overflow-wrap: break-word !important;
                 }
               }
             `}</style>
