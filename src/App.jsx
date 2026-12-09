@@ -301,6 +301,171 @@ const maskRM = (rm) => {
   return `••••${clean.slice(-2)}`;
 };
 
+// Format No. RM standar RSUD: 0-00-00-00 (7 digit)
+const formatRMStandard = (raw) => {
+  const digits = String(raw || '')
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1')
+    .replace(/\D/g, '');
+  if (digits.length === 7) {
+    return `${digits[0]}-${digits.slice(1, 3)}-${digits.slice(3, 5)}-${digits.slice(5, 7)}`;
+  }
+  return String(raw || '').trim();
+};
+
+// Muat pustaka OCR Tesseract.js dari CDN secara dinamis (tanpa perlu instal paket tambahan)
+const loadTesseractCDN = () =>
+  new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      reject(new Error('Browser tidak tersedia'));
+      return;
+    }
+    if (window.Tesseract) {
+      resolve(window.Tesseract);
+      return;
+    }
+    const existing = document.getElementById('tesseract-cdn-script');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(window.Tesseract));
+      existing.addEventListener('error', () => reject(new Error('Gagal memuat mesin OCR')));
+      return;
+    }
+    const script = document.createElement('script');
+    script.id = 'tesseract-cdn-script';
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.async = true;
+    script.onload = () => resolve(window.Tesseract);
+    script.onerror = () => reject(new Error('Gagal memuat mesin OCR'));
+    document.head.appendChild(script);
+  });
+
+// Tingkatkan kontras & ubah ke grayscale agar tulisan di gelang pasien lebih tajam terbaca OCR
+const preprocessWristbandImage = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1400;
+        const scale = Math.min(1.5, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = imgData.data;
+        const contrast = 1.45;
+        const intercept = 128 * (1 - contrast);
+        for (let i = 0; i < d.length; i += 4) {
+          const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const val = Math.max(0, Math.min(255, gray * contrast + intercept));
+          d[i] = val;
+          d[i + 1] = val;
+          d[i + 2] = val;
+        }
+        ctx.putImageData(imgData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('Gagal membaca file foto'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Gagal memuat file foto'));
+    reader.readAsDataURL(file);
+  });
+
+// Ekstrak No. RM (format 0-00-00-00), Nama Pasien, & Umur dari teks hasil OCR gelang
+const parseWristbandOCRText = (rawText) => {
+  const text = String(rawText || '').replace(/\r/g, '\n');
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // 1. Cari No. RM format 0-00-00-00 (termasuk variasi pemisah titik/spasi atau salah baca O/I)
+  let rm = '';
+  const dashedRmMatch = text.match(
+    /(?:^|[^\d])([0-9OoIl])\s*[-._—–\s]\s*([0-9OoIl]{2})\s*[-._—–\s]\s*([0-9OoIl]{2})\s*[-._—–\s]\s*([0-9OoIl]{2})(?:$|[^\d])/
+  );
+  if (dashedRmMatch) {
+    rm = formatRMStandard(
+      `${dashedRmMatch[1]}${dashedRmMatch[2]}${dashedRmMatch[3]}${dashedRmMatch[4]}`
+    );
+  }
+  if (!rm) {
+    const labeledRmMatch = text.match(
+      /(?:NO\.?\s*RM|RM|MR|REKAM\s*MEDIS)\s*[:.#-]?\s*([0-9OoIl\s\-._]{7,14})/i
+    );
+    if (labeledRmMatch) {
+      const candidate = formatRMStandard(labeledRmMatch[1]);
+      if (/^\d-\d{2}-\d{2}-\d{2}$/.test(candidate)) rm = candidate;
+    }
+  }
+  if (!rm) {
+    const sevenDigitMatch = text.match(/(?:^|[^\d])(\d{7})(?:$|[^\d])/);
+    if (sevenDigitMatch) {
+      rm = formatRMStandard(sevenDigitMatch[1]);
+    }
+  }
+
+  // 2. Cari Umur (langsung "XX th/tahun" atau hitung otomatis dari Tanggal Lahir di gelang)
+  let age = '';
+  const ageMatch = text.match(/(?:umur|usia)?\s*[:.]?\s*(\d{1,3})\s*(?:thn|tahun|th)\b/i);
+  if (ageMatch && Number(ageMatch[1]) <= 125) {
+    age = ageMatch[1];
+  } else {
+    const dobMatch = text.match(/\b(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*((?:19|20)\d{2})\b/);
+    if (dobMatch) {
+      const day = Number(dobMatch[1]);
+      const month = Number(dobMatch[2]);
+      const year = Number(dobMatch[3]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        const now = new Date();
+        let calc = now.getFullYear() - year;
+        if (
+          now.getMonth() + 1 < month ||
+          (now.getMonth() + 1 === month && now.getDate() < day)
+        ) {
+          calc -= 1;
+        }
+        if (calc >= 0 && calc <= 125) age = String(calc);
+      }
+    }
+  }
+
+  // 3. Cari Nama Pasien
+  let patientName = '';
+  const skipHeaderRe =
+    /(RSUD|RUMAH SAKIT|KOESNADI|BONDOWOSO|INSTALASI|RAWAT|KELAS|RUANG|NO\.?\s*RM|TGL|LAHIR|TTL|UMUR|ALAMAT|BPJS|NIK|JENIS KELAMIN|PEREMPUAN|LAKI)/i;
+
+  for (const line of lines) {
+    const labeledName = line.match(/^(?:NAMA(?:\s*PASIEN)?)\s*[:.]\s*(.+)$/i);
+    if (labeledName && labeledName[1].trim().length >= 3) {
+      patientName = labeledName[1].replace(/[^a-zA-Z.,'\s]/g, '').trim();
+      break;
+    }
+  }
+  if (!patientName) {
+    const titledLine = lines.find((l) => /^(?:TN|NY|NN|AN|BY)\.?\s+[A-Za-z]/i.test(l));
+    if (titledLine) {
+      patientName = titledLine.replace(/[^a-zA-Z.,'\s]/g, '').trim();
+    }
+  }
+  if (!patientName) {
+    const alphaLine = lines.find((l) => {
+      if (skipHeaderRe.test(l)) return false;
+      const cleaned = l.replace(/[^a-zA-Z.,'\s]/g, '').trim();
+      return cleaned.length >= 4 && !/\d{4,}/.test(l) && /^[A-Za-z.,'\s]+$/.test(cleaned);
+    });
+    if (alphaLine) {
+      patientName = alphaLine.replace(/[^a-zA-Z.,'\s]/g, '').trim();
+    }
+  }
+
+  return { rm, patientName, age };
+};
+
 const createDefaultPreOp = (allChecked = false) => ({
   puasa: allChecked,
   consent: allChecked,
@@ -567,9 +732,13 @@ const DEFAULT_NOTIF_SOUND = {
   electiveTone: 'bell',
   citoTone: 'alarm',
   voiceAnnounce: true,
+  repeatDurationSec: 30, // 0 = sekali, 15 / 30 / 60 detik berulang
 };
 
 let sharedAudioCtx = null;
+let alarmRepeatIntervalId = null;
+let alarmStopTimeoutId = null;
+let voiceDelayTimeoutId = null;
 
 const getAudioContext = () => {
   if (typeof window === 'undefined') return null;
@@ -579,6 +748,81 @@ const getAudioContext = () => {
     sharedAudioCtx = new AudioCtx();
   }
   return sharedAudioCtx;
+};
+
+const stopRepeatingRegistrationAlert = () => {
+  if (alarmRepeatIntervalId) {
+    clearInterval(alarmRepeatIntervalId);
+    alarmRepeatIntervalId = null;
+  }
+  if (alarmStopTimeoutId) {
+    clearTimeout(alarmStopTimeoutId);
+    alarmStopTimeoutId = null;
+  }
+  if (voiceDelayTimeoutId) {
+    clearTimeout(voiceDelayTimeoutId);
+    voiceDelayTimeoutId = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Abaikan jika speechSynthesis tidak tersedia
+    }
+  }
+  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+    try {
+      navigator.vibrate(0);
+    } catch {
+      // Abaikan jika getar tidak didukung
+    }
+  }
+};
+
+const startRepeatingRegistrationAlert = (op, cfg = DEFAULT_NOTIF_SOUND, onFinish) => {
+  stopRepeatingRegistrationAlert();
+  if (!cfg?.enabled) {
+    if (typeof onFinish === 'function') onFinish();
+    return;
+  }
+
+  const priority = op?.priority || 'Elektif';
+  const durationSec = Math.max(0, Number(cfg?.repeatDurationSec ?? 30));
+
+  const playCycle = (withVoice = false) => {
+    playRegistrationSound(priority, cfg);
+    if (withVoice) {
+      announceRegistrationVoice(op, cfg);
+    }
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      try {
+        navigator.vibrate(priority === 'Cito' ? [350, 120, 350, 120, 500] : [200, 100, 200]);
+      } catch {
+        // Abaikan jika perangkat tidak mendukung getar
+      }
+    }
+  };
+
+  playCycle(true);
+
+  if (durationSec <= 0) {
+    alarmStopTimeoutId = setTimeout(() => {
+      alarmStopTimeoutId = null;
+      if (typeof onFinish === 'function') onFinish();
+    }, 3500);
+    return;
+  }
+
+  let tick = 0;
+  alarmRepeatIntervalId = setInterval(() => {
+    tick += 1;
+    playCycle(tick % 2 === 0);
+  }, 3800);
+
+  alarmStopTimeoutId = setTimeout(() => {
+    stopRepeatingRegistrationAlert();
+    if (typeof onFinish === 'function') onFinish();
+  }, durationSec * 1000);
 };
 
 const unlockAudioContext = () => {
@@ -687,15 +931,18 @@ const announceRegistrationVoice = (op, cfg = DEFAULT_NOTIF_SOUND) => {
     const isCito = op?.priority === 'Cito';
     const unit = op?.originUnit || 'ruangan';
     const patient = op?.patientName || 'pasien baru';
-    const proc = op?.procedure ? `, tindakan ${op.procedure}` : '';
+    const diag = op?.diagnosis ? `, diagnosa ${op.diagnosis}` : '';
+    const surgeon = op?.surgeon ? `, dokter bedah ${op.surgeon}` : '';
     const text = isCito
-      ? `Perhatian! Pendaftaran operasi cito baru dari ${unit}, pasien ${patient}${proc}.`
-      : `Pendaftaran operasi elektif baru dari ${unit}, pasien ${patient}.`;
+      ? `Perhatian! Pendaftaran operasi cito baru dari ${unit}, pasien ${patient}${diag}${surgeon}.`
+      : `Pendaftaran operasi elektif baru dari ${unit}, pasien ${patient}${diag}${surgeon}.`;
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'id-ID';
     utter.rate = isCito ? 1.05 : 1.0;
     utter.volume = cfg.volume === 'normal' ? 0.7 : 1.0;
-    setTimeout(() => {
+    if (voiceDelayTimeoutId) clearTimeout(voiceDelayTimeoutId);
+    voiceDelayTimeoutId = setTimeout(() => {
+      voiceDelayTimeoutId = null;
       try {
         window.speechSynthesis.speak(utter);
       } catch {
@@ -723,7 +970,7 @@ const showLocalSystemNotification = async (op) => {
   const title = isCito
     ? `🚨 CITO BARU · ${op?.originUnit || 'Ruangan'}`
     : `🔔 Daftar Operasi Baru · ${op?.originUnit || 'Ruangan'}`;
-  const body = `${op?.patientName || 'Pasien baru'} — ${op?.procedure || 'Tindakan operasi'} (Menunggu ACC)`;
+  const body = `Ruang: ${op?.originUnit || '-'} | Pasien: ${op?.patientName || 'Pasien baru'} | Dx: ${op?.diagnosis || '-'} | Dr. Bedah: ${op?.surgeon || '-'}`;
   const options = {
     body,
     icon: '/icon.png',
@@ -896,6 +1143,7 @@ export default function App() {
     return DEFAULT_NOTIF_SOUND;
   });
   const [incomingRegAlert, setIncomingRegAlert] = useState(null);
+  const [isAlarmRinging, setIsAlarmRinging] = useState(false);
   const incomingAlertTimerRef = useRef(null);
   const currentUserRef = useRef(null);
   const tvModeRef = useRef(null);
@@ -918,6 +1166,7 @@ export default function App() {
     return () => {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
+      stopRepeatingRegistrationAlert();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (incomingAlertTimerRef.current) clearTimeout(incomingAlertTimerRef.current);
     };
@@ -1035,8 +1284,10 @@ export default function App() {
           if (shouldAlert) {
             const topOp = newlyArrived.find((o) => o.priority === 'Cito') || newlyArrived[0];
             const cfg = notifSoundRef.current;
-            playRegistrationSound(topOp.priority, cfg);
-            announceRegistrationVoice(topOp, cfg);
+            if (cfg?.enabled) {
+              setIsAlarmRinging(true);
+              startRepeatingRegistrationAlert(topOp, cfg, () => setIsAlarmRinging(false));
+            }
             showLocalSystemNotification(topOp);
             setIncomingRegAlert({
               op: topOp,
@@ -1046,14 +1297,15 @@ export default function App() {
                 minute: '2-digit',
               }),
             });
+            const bannerDurationMs = Math.max(30000, Number(cfg?.repeatDurationSec ?? 30) * 1000);
             if (incomingAlertTimerRef.current) clearTimeout(incomingAlertTimerRef.current);
             incomingAlertTimerRef.current = setTimeout(() => {
               setIncomingRegAlert(null);
-            }, 25000);
+            }, bannerDurationMs);
             showToast(
               topOp.priority === 'Cito'
-                ? `CITO BARU dari ${topOp.originUnit || 'Ruangan'}: ${topOp.patientName}`
-                : `Pendaftaran Elektif baru dari ${topOp.originUnit || 'Ruangan'}: ${topOp.patientName}`,
+                ? `CITO BARU · ${topOp.originUnit || 'Ruangan'} · ${topOp.patientName} · Dx: ${topOp.diagnosis || '-'} · ${topOp.surgeon || '-'}`
+                : `Daftar Baru · ${topOp.originUnit || 'Ruangan'} · ${topOp.patientName} · Dx: ${topOp.diagnosis || '-'} · ${topOp.surgeon || '-'}`,
               topOp.priority === 'Cito' ? 'error' : 'success'
             );
           }
@@ -1243,6 +1495,8 @@ export default function App() {
           priority: op?.priority || 'Elektif',
           patientName: op?.patientName || '',
           originUnit: op?.originUnit || '',
+          diagnosis: op?.diagnosis || '',
+          surgeon: op?.surgeon || '',
           procedure: op?.procedure || '',
           opId: op?.id || '',
         }),
@@ -1285,6 +1539,8 @@ export default function App() {
               priority: data.priority || 'Elektif',
               originUnit: data.originUnit || 'Ruangan',
               patientName: data.patientName || 'Pasien baru',
+              diagnosis: data.diagnosis || '-',
+              surgeon: data.surgeon || '-',
               procedure: data.procedure || 'Tindakan operasi',
             });
           }
@@ -1390,16 +1646,18 @@ export default function App() {
     }
   }, [settingsLoaded, currentUser, adminPin, units]);
 
+  const handleStopAlarmSound = () => {
+    stopRepeatingRegistrationAlert();
+    setIsAlarmRinging(false);
+  };
+
   const handleToggleNotifSound = () => {
     unlockAudioContext();
     setNotifSound((prev) => {
       const nextEnabled = !prev.enabled;
-      if (!nextEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // Abaikan error speechSynthesis
-        }
+      if (!nextEnabled) {
+        stopRepeatingRegistrationAlert();
+        setIsAlarmRinging(false);
       }
       showToast(
         nextEnabled ? 'Suara notifikasi pendaftaran AKTIF' : 'Suara notifikasi dibisukan'
@@ -1414,12 +1672,14 @@ export default function App() {
       id: `test-${Date.now()}`,
       patientName: priority === 'Cito' ? 'Ny. Siti Aminah (Contoh)' : 'Tn. Budi Santoso (Contoh)',
       originUnit: priority === 'Cito' ? 'IGD' : 'Rengganis Atas',
+      diagnosis: priority === 'Cito' ? 'Apendisitis Akut Perforasi' : 'Hernia Inguinalis',
+      surgeon: 'dr. Wahyu Prabowo, Sp. B',
       procedure: priority === 'Cito' ? 'Laparotomi Cito' : 'Herniorafi Elektif',
       priority,
     };
     const testCfg = { ...notifSound, enabled: true };
-    playRegistrationSound(priority, testCfg);
-    announceRegistrationVoice(sampleOp, testCfg);
+    setIsAlarmRinging(true);
+    startRepeatingRegistrationAlert(sampleOp, testCfg, () => setIsAlarmRinging(false));
     showLocalSystemNotification(sampleOp);
     showToast(
       priority === 'Cito'
@@ -1434,6 +1694,8 @@ export default function App() {
       id: `test-push-${Date.now()}`,
       patientName: 'Tes Push SIAP-OK',
       originUnit: 'IGD',
+      diagnosis: 'Apendisitis Akut',
+      surgeon: 'dr. Wahyu Prabowo, Sp. B',
       procedure: 'Uji Coba Notifikasi Latar Belakang',
       priority: 'Cito',
     };
@@ -1836,27 +2098,25 @@ export default function App() {
         }
         setActiveTab('beranda');
         setLoginPin('');
-        showToast('Berhasil masuk sebagai Admin OK');
       } else {
         setLoginError('PIN Admin OK tidak sesuai.');
       }
       return;
     }
+
     const activeUnits = units.filter((u) => u.active);
-    const effectiveId = activeUnits.some((u) => u.id === loginUnitId)
-      ? loginUnitId
-      : activeUnits[0]?.id || '';
-    const unit = activeUnits.find((u) => u.id === effectiveId);
-    if (!unit) {
-      setLoginError('Ruangan tidak ditemukan atau sedang nonaktif.');
+    const chosenUnit =
+      activeUnits.find((u) => u.id === loginUnitId) || activeUnits[0] || null;
+    if (!chosenUnit) {
+      setLoginError('Belum ada akun ruangan yang aktif.');
       return;
     }
-    if (loginPin.trim() === String(unit.pin).trim()) {
+    if (loginPin.trim() === String(chosenUnit.pin).trim()) {
       const sessionUser = {
         role: 'unit',
-        name: unit.name,
-        unitId: unit.id,
-        pinSnapshot: String(unit.pin).trim(),
+        name: chosenUnit.name,
+        unitId: chosenUnit.id,
+        pinSnapshot: String(chosenUnit.pin).trim(),
       };
       setCurrentUser(sessionUser);
       try {
@@ -1866,13 +2126,14 @@ export default function App() {
       }
       setActiveTab('unit_antrean');
       setLoginPin('');
-      showToast(`Masuk sebagai ruangan ${unit.name}`);
     } else {
-      setLoginError(`PIN untuk ruangan ${unit.name} salah.`);
+      setLoginError(`PIN untuk ruangan ${chosenUnit.name} tidak sesuai.`);
     }
   };
 
   const handleLogout = () => {
+    stopRepeatingRegistrationAlert();
+    setIsAlarmRinging(false);
     try {
       localStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
@@ -1887,25 +2148,43 @@ export default function App() {
     setIncomingRegAlert(null);
   };
 
-  const handleScanSticker = (e) => {
+  const handleScanSticker = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setScanningSticker(true);
-    setTimeout(() => {
-      const sampleNames = ['Ahmad Fauzi', 'Rina Kusuma', 'Slamet Widodo', 'Nur Hidayah'];
-      const pick = sampleNames[Math.floor(Math.random() * sampleNames.length)];
-      const randAge = String(24 + Math.floor(Math.random() * 45));
-      const randRM = `${40 + Math.floor(Math.random() * 9)}.${String(Math.floor(Math.random() * 90) + 10)}.${String(Math.floor(Math.random() * 90) + 10)}`;
+    try {
+      const processedDataUrl = await preprocessWristbandImage(file);
+      const Tesseract = await loadTesseractCDN();
+      const result = await Tesseract.recognize(processedDataUrl, 'ind+eng');
+      const parsed = parseWristbandOCRText(result?.data?.text || '');
+
+      if (!parsed.rm && !parsed.patientName && !parsed.age) {
+        showToast(
+          'Tulisan gelang kurang jelas terbaca. Dekatkan kamera & pastikan pencahayaan terang.',
+          'error'
+        );
+        return;
+      }
+
       setOpForm((prev) => ({
         ...prev,
-        patientName: pick,
-        age: randAge,
-        rm: randRM,
+        patientName: parsed.patientName || prev.patientName,
+        age: parsed.age || prev.age,
+        rm: parsed.rm || prev.rm,
       }));
+
+      const foundParts = [];
+      if (parsed.rm) foundParts.push(`RM ${parsed.rm}`);
+      if (parsed.patientName) foundParts.push(parsed.patientName);
+      if (parsed.age) foundParts.push(`${parsed.age} th`);
+      showToast(`Gelang terbaca: ${foundParts.join(' · ')}`);
+    } catch (err) {
+      console.error('OCR Gelang error:', err);
+      showToast('Gagal memindai foto gelang. Pastikan koneksi internet aktif lalu coba lagi.', 'error');
+    } finally {
       setScanningSticker(false);
-      showToast('Data stiker pasien berhasil dibaca otomatis');
-    }, 900);
-    e.target.value = '';
+    }
   };
 
   const handleSaveOperation = (e) => {
@@ -2987,8 +3266,9 @@ export default function App() {
                       ? 'PENDAFTARAN CITO BARU'
                       : 'PENDAFTARAN ELEKTIF BARU'}
                     {' · '}
-                    {incomingRegAlert.op.originUnit || 'Ruangan'}: {incomingRegAlert.op.patientName} —{' '}
-                    {incomingRegAlert.op.procedure}
+                    {incomingRegAlert.op.originUnit || 'Ruangan'}: {incomingRegAlert.op.patientName} · Dx:{' '}
+                    {incomingRegAlert.op.diagnosis || '-'} · Dr. Bedah:{' '}
+                    {incomingRegAlert.op.surgeon || '-'}
                   </span>
                 </div>
                 <button
@@ -3747,47 +4027,31 @@ export default function App() {
                   <Tv className="w-4 h-4" />
                   <span className="hidden lg:inline">TV Tunggu</span>
                 </button>
-                <button
-                  onClick={() => {
-                    setActiveTab('kamar');
-                    setRoomSubTab('master');
-                  }}
-                  title="Master Data & Pengaturan"
-                  className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
               </>
             )}
             <button
               onClick={handleLogout}
               title="Keluar"
-              className="p-1.5 sm:p-2 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white transition"
+              className="p-1.5 sm:p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold flex items-center gap-1"
             >
               <LogOut className="w-4 h-4" />
+              <span className="hidden lg:inline">Keluar</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* KONTEN UTAMA */}
-      <main
-        className={`max-w-7xl mx-auto px-4 py-5 space-y-5 ${
-          showDailyPrintPreview || showMonthlyPrintPreview || showTeamPrintPreview
-            ? 'print:hidden'
-            : ''
-        }`}
-      >
-        {/* BANNER NOTIFIKASI PENDAFTARAN OPERASI BARU (ELEKTIF & CITO) */}
+      <main className="max-w-7xl mx-auto px-4 py-5 space-y-5 print:hidden">
+        {/* BANNER NOTIFIKASI PENDAFTARAN BARU (ADMIN OK) */}
         {isAdminUser && incomingRegAlert?.op && (
           <div
-            className={`rounded-2xl p-4 border-2 shadow-md flex flex-wrap items-center justify-between gap-3 print:hidden ${
+            className={`rounded-2xl p-4 border-2 shadow-md flex flex-wrap items-center justify-between gap-3 ${
               incomingRegAlert.op.priority === 'Cito'
                 ? 'bg-rose-600 text-white border-rose-800'
                 : 'bg-amber-50 text-amber-950 border-amber-400'
             }`}
           >
-            <div className="flex items-start gap-3 min-w-0">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
               <div
                 className={`p-2 rounded-xl shrink-0 ${
                   incomingRegAlert.op.priority === 'Cito'
@@ -3797,32 +4061,42 @@ export default function App() {
               >
                 <Bell className="w-5 h-5 animate-bounce" />
               </div>
-              <div className="min-w-0 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-black uppercase tracking-wide">
-                    {incomingRegAlert.op.priority === 'Cito'
-                      ? 'Pendaftaran Operasi CITO Baru!'
-                      : 'Pendaftaran Operasi Elektif Baru'}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      incomingRegAlert.op.priority === 'Cito'
-                        ? 'bg-white text-rose-700'
-                        : 'bg-amber-200 text-amber-900'
-                    }`}
-                  >
-                    {incomingRegAlert.op.originUnit || 'Ruangan'} · {incomingRegAlert.receivedAt}
-                  </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-black uppercase tracking-wider opacity-90">
+                  {incomingRegAlert.op.priority === 'Cito'
+                    ? '🚨 PENDAFTARAN CITO BARU MASUK'
+                    : '🔔 PENDAFTARAN OPERASI BARU MASUK'}
+                  {' · '}
+                  {incomingRegAlert.op.originUnit || 'Ruangan'} · {incomingRegAlert.receivedAt}
                 </div>
-                <div className="font-bold text-sm mt-0.5 truncate">
-                  {incomingRegAlert.op.patientName} — {incomingRegAlert.op.procedure}
+                <div className="font-black text-sm sm:text-base mt-0.5 truncate">
+                  {incomingRegAlert.op.patientName} — Dx: {incomingRegAlert.op.diagnosis || '-'}
+                </div>
+                <div className="text-xs opacity-90 truncate">
+                  Dr. Bedah: <strong>{incomingRegAlert.op.surgeon || '-'}</strong>
+                  {incomingRegAlert.op.procedure
+                    ? ` · Tindakan: ${incomingRegAlert.op.procedure}`
+                    : ''}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isAlarmRinging && (
+                <button
+                  onClick={handleStopAlarmSound}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1 ${
+                    incomingRegAlert.op.priority === 'Cito'
+                      ? 'bg-rose-800 hover:bg-rose-900 text-white'
+                      : 'bg-amber-200 hover:bg-amber-300 text-amber-950'
+                  }`}
+                >
+                  <VolumeX className="w-3.5 h-3.5" /> Matikan Suara
+                </button>
+              )}
               <button
                 onClick={() => {
                   const target = incomingRegAlert.op;
+                  handleStopAlarmSound();
                   setIncomingRegAlert(null);
                   handleStartEditOperation(target);
                 }}
@@ -3835,7 +4109,10 @@ export default function App() {
                 ACC &amp; Plot Sekarang
               </button>
               <button
-                onClick={() => setIncomingRegAlert(null)}
+                onClick={() => {
+                  handleStopAlarmSound();
+                  setIncomingRegAlert(null);
+                }}
                 className={`p-2 rounded-xl ${
                   incomingRegAlert.op.priority === 'Cito'
                     ? 'bg-white/15 hover:bg-white/25 text-white'
@@ -3849,21 +4126,20 @@ export default function App() {
         )}
 
         {/* ================================================================ */}
-        {/* PORTAL POLI / BANGSAL: STATUS ANTREAN RUANGAN                    */}
+        {/* PORTAL POLI / BANGSAL: DAFTAR ANTREAN RUANGAN                    */}
         {/* ================================================================ */}
         {!isAdminUser && activeTab === 'unit_antrean' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-bold text-teal-700 uppercase">Portal Ruangan</div>
-                <h2 className="text-2xl font-black text-slate-900">Antrean Operasi — {currentUser.name}</h2>
-                <p className="text-xs text-slate-500">
-                  Data terisolasi khusus pasien yang didaftarkan oleh {currentUser.name}.
-                </p>
+                <h2 className="text-2xl font-black text-slate-900">
+                  Antrean Operasi — {currentUser.name}
+                </h2>
               </div>
               <button
                 onClick={() => {
-                  setOpForm({ ...emptyForm, originUnit: currentUser.name });
+                  setOpForm({ ...emptyForm, originUnit: currentUser.name, date: todayISO });
                   setActiveTab('unit_daftar');
                 }}
                 className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
@@ -3873,69 +4149,82 @@ export default function App() {
             </div>
 
             {myUnitOps.length === 0 ? (
-              <div className="bg-white rounded-2xl p-10 text-center border border-slate-100 shadow-sm">
-                <p className="text-sm font-semibold text-slate-500">
-                  Belum ada pendaftaran pasien operasi dari {currentUser.name}.
-                </p>
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-100 shadow-sm text-sm text-slate-400">
+                Belum ada pendaftaran operasi dari ruangan {currentUser.name}.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {myUnitOps.map((op) => {
-                  const canEdit = op.status === 'Menunggu ACC';
-                  return (
-                    <div key={op.id} className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-3">
-                      <div className="flex justify-between items-start gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-slate-900">{op.patientName}</span>
-                            {op.priority === 'Cito' && (
-                              <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
-                                CITO
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            RM {op.rm || '-'} · {op.age || '-'} th · Tgl {formatDateShortID(op.date)}
-                          </div>
+                {myUnitOps.map((op) => (
+                  <div
+                    key={op.id}
+                    className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-slate-500">
+                            {formatDateShortID(op.date)}
+                          </span>
+                          {op.room && (
+                            <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[10px] font-black">
+                              {formatRoomRoman(op.room)}
+                            </span>
+                          )}
+                          {op.priority === 'Cito' && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black">
+                              CITO
+                            </span>
+                          )}
                         </div>
-                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${statusBadgeClass(op.status)}`}>
-                          {op.status}
-                        </span>
+                        <div className="font-black text-slate-900 mt-1 truncate">
+                          {op.patientName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          RM {op.rm || '-'} · {op.age ? `${op.age} th` : '-'}
+                        </div>
                       </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${statusBadgeClass(
+                          op.status
+                        )}`}
+                      >
+                        {op.status}
+                      </span>
+                    </div>
 
-                      <div className="p-3 rounded-xl bg-slate-50 text-xs space-y-1">
-                        <div><strong>Tindakan:</strong> {op.procedure} ({op.diagnosis || '-'})</div>
-                        <div><strong>Operator:</strong> {op.surgeon || '-'}</div>
-                        <div>
-                          <strong>Plot Kamar:</strong>{' '}
-                          {op.room ? `${op.room} (${op.startTime}-${op.endTime})` : 'Menunggu penentuan Admin OK'}
-                        </div>
-                        <div><strong>Checklist Pre-Op:</strong> {countPreOpDone(op.preOp)}/5 selesai</div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 text-xs space-y-1">
+                      <div className="font-bold text-slate-900">{op.procedure}</div>
+                      <div className="text-[11px] text-slate-600">Dx: {op.diagnosis || '-'}</div>
+                      <div className="text-[11px] text-slate-600">
+                        Dr. Bedah: <strong>{op.surgeon || '-'}</strong>
                       </div>
-
-                      {canEdit ? (
-                        <div className="flex justify-end gap-2 pt-1">
-                          <button
-                            onClick={() => handleStartEditOperation(op)}
-                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" /> Edit
-                          </button>
-                          <button
-                            onClick={() => handleDeleteOp(op.id)}
-                            className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Batalkan
-                          </button>
+                      {op.status !== 'Menunggu ACC' && (
+                        <div className="text-[11px] text-teal-800 font-semibold">
+                          Jam:{' '}
+                          {op.tentativeTime
+                            ? 'Tentatif'
+                            : `${op.startTime || '-'} – ${op.endTime || '-'}`}
                         </div>
-                      ) : (
-                        <div className="text-[11px] text-slate-400 italic pt-1">
-                          Sudah dijadwalkan Admin OK — hubungi IBS jika ada perubahan.
+                      )}
+                      {op.status === 'Ditunda' && op.delayReason && (
+                        <div className="text-[11px] text-rose-700 font-semibold">
+                          Alasan Ditunda: {op.delayReason}
                         </div>
                       )}
                     </div>
-                  );
-                })}
+
+                    {op.status === 'Menunggu ACC' && (
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          onClick={() => handleStartEditOperation(op)}
+                          className="px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold flex items-center gap-1"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" /> Edit Pendaftaran
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -3984,10 +4273,12 @@ export default function App() {
                 }`}
               >
                 <div className="text-xs font-semibold text-slate-500">Menunggu ACC</div>
-                <div className="text-2xl font-black text-amber-600 mt-1">{pendingApprovals.length}</div>
+                <div className="text-2xl font-black text-amber-600 mt-1">
+                  {pendingApprovals.length}
+                </div>
               </div>
               <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm">
-                <div className="text-xs font-semibold text-slate-500">Kasus Cito</div>
+                <div className="text-xs font-semibold text-slate-500">Kasus Cito Hari Ini</div>
                 <div className="text-2xl font-black text-rose-600 mt-1">
                   {todayOps.filter((o) => o.priority === 'Cito').length}
                 </div>
@@ -4358,7 +4649,7 @@ export default function App() {
                                   {q.patientName}
                                 </span>
                                 {q.priority === 'Cito' && (
-                                  <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black leading-none shrink-0">
+                                  <span className="px-1 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black shrink-0">
                                     CITO
                                   </span>
                                 )}
@@ -4370,30 +4661,6 @@ export default function App() {
                           ))}
                         </div>
                       )}
-                    </div>
-
-                    {/* Timeline mini 07-21 */}
-                    <div className="space-y-1 pt-1">
-                      <div className="h-1.5 bg-slate-100 rounded-full relative overflow-hidden">
-                        {r.ops.filter((o) => !o.tentativeTime).map((o) => {
-                          const startPct = Math.max(0, Math.min(100, ((timeToMinutes(o.startTime) - 420) / 840) * 100));
-                          const endPct = Math.max(startPct + 4, Math.min(100, ((timeToMinutes(o.endTime) - 420) / 840) * 100));
-                          return (
-                            <div
-                              key={o.id}
-                              style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
-                              className={`absolute top-0 bottom-0 rounded-full ${
-                                o.priority === 'Cito' ? 'bg-rose-500' : 'bg-teal-600'
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-                      <div className="flex justify-between text-[10px] text-slate-400 font-mono">
-                        <span>07:00</span>
-                        <span>{r.ops.length} jadwal · {r.totalHours} jam</span>
-                        <span>21:00</span>
-                      </div>
                     </div>
                   </div>
                 );
@@ -4800,7 +5067,10 @@ export default function App() {
                         type="text"
                         value={opForm.rm}
                         onChange={(e) => setOpForm((f) => ({ ...f, rm: e.target.value }))}
-                        placeholder="Contoh: 42.18.92"
+                        onBlur={(e) =>
+                          setOpForm((f) => ({ ...f, rm: formatRMStandard(e.target.value) }))
+                        }
+                        placeholder="Contoh: 0-42-18-92"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
                       />
                     </div>
@@ -5942,31 +6212,35 @@ export default function App() {
                       notifSound.enabled ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'
                     }`}
                   >
-                    {notifSound.enabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                    {notifSound.enabled ? (
+                      <Volume2 className="w-4 h-4" />
+                    ) : (
+                      <VolumeX className="w-4 h-4" />
+                    )}
                   </div>
                   <div>
                     <h3 className="font-extrabold text-slate-900 text-sm">
-                      Suara Notifikasi Pendaftaran (Elektif &amp; Cito)
+                      Suara &amp; Alarm Notifikasi Pendaftaran
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      Berbunyi otomatis saat Poli / Bangsal mendaftarkan operasi baru di Admin OK &amp; TV Internal
+                      Berbunyi otomatis saat ada pendaftaran Elektif atau Cito baru masuk (saat aplikasi terbuka)
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={handleToggleNotifSound}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
                     notifSound.enabled
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                      : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                   }`}
                 >
-                  {notifSound.enabled ? 'Suara AKTIF' : 'Suara DIBISUKAN'}
+                  {notifSound.enabled ? 'Suara Aktif' : 'Dibisukan'}
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Nada Pendaftaran Elektif</label>
                   <select
@@ -5989,6 +6263,21 @@ export default function App() {
                     {CITO_TONES.map((t) => (
                       <option key={t.id} value={t.id}>{t.label}</option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Durasi Bunyi Berulang</label>
+                  <select
+                    value={Number(notifSound.repeatDurationSec ?? 30)}
+                    onChange={(e) =>
+                      setNotifSound((prev) => ({ ...prev, repeatDurationSec: Number(e.target.value) }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                  >
+                    <option value={0}>Sekali saja (1x)</option>
+                    <option value={15}>Berulang 15 Detik</option>
+                    <option value={30}>Berulang 30 Detik</option>
+                    <option value={60}>Berulang 60 Detik</option>
                   </select>
                 </div>
                 <div>
@@ -6030,6 +6319,15 @@ export default function App() {
                 </label>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {isAlarmRinging && (
+                    <button
+                      type="button"
+                      onClick={handleStopAlarmSound}
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <VolumeX className="w-3.5 h-3.5" /> Hentikan Alarm
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleTestNotifAlert('Elektif')}
